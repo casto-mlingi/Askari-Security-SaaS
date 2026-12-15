@@ -1,7 +1,7 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Layout from './components/Layout';
 import Auth from './components/Auth';
-import { canOpen, homeOf } from './components/navigation';
+import { canOpen, getNavItems, homeOf } from './components/navigation';
 import { FindItem } from './components/QuickFind';
 import { NotificationManager } from './components/Notification';
 import { humanize, notify } from './components/ui';
@@ -10,6 +10,7 @@ import { api, session } from './services/api';
 import { Announcement, ApiResponse, AttendanceLog, Company, DisciplinaryCode, DisciplinaryRecord, Guard, IncidentReport, LeaveRequest, Profile, ResubmitRequest, Site, UserRole } from './types';
 
 // Each page is downloaded the first time it is opened, so signing in stays quick.
+const RosterPage = lazy(() => import('./components/RosterManager'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const ControlRoom = lazy(() => import('./components/ControlRoom'));
 const UssdDesk = lazy(() => import('./components/UssdDesk'));
@@ -37,6 +38,31 @@ const NoticeBoard = lazy(() => import('./components/NoticeBoard'));
 const WaitForApproval = lazy(() => import('./components/WaitForApproval'));
 const ForensicDisclosure = lazy(() => import('./components/ForensicDisclosure'));
 
+const PAGES: Record<string, () => Promise<unknown>> = {
+  'overview': () => import('./components/Dashboard'),
+  'control': () => import('./components/ControlRoom'),
+  'ussd': () => import('./components/UssdDesk'),
+  'notices': () => import('./components/Notices'),
+  'activity': () => import('./components/ActivityLog'),
+  'intake': () => import('./components/IntakeManager'),
+  'vetting': () => import('./components/VettingWorkflow'),
+  'procurement': () => import('./components/ProcurementDashboard'),
+  'stock-in': () => import('./components/StockInPage'),
+  'blacklisted': () => import('./components/BlacklistManager'),
+  'operations': () => import('./components/OperationsEngine'),
+  'sites': () => import('./components/SiteManager'),
+  'tactical-monitor': () => import('./components/TacticalMonitor'),
+  'disciplinary': () => import('./components/DisciplinaryManager'),
+  'registry': () => import('./components/PersonnelRegistry'),
+  'companies': () => import('./components/CompanyRegistry'),
+  'interview-report': () => import('./components/InterviewReport'),
+  'wait-approval': () => import('./components/WaitForApproval'),
+  'roster': () => import('./components/RosterManager'),
+  'application-status': () => import('./components/ApplicantDashboard'),
+  'profile-update': () => import('./components/IntakeManager'),
+  'notice-board': () => import('./components/NoticeBoard'),
+};
+
 interface Account { id: string; full_name: string; role: string; email: string; company_id?: string | null }
 interface Data {
   guards: Guard[]; sites: Site[]; profiles: Profile[]; companies: Company[]; records: DisciplinaryRecord[]; codes: DisciplinaryCode[];
@@ -57,7 +83,9 @@ const PARTS: Record<keyof Data, (role: string) => string | null> = {
 
 const App: React.FC = () => {
   const [account, setAccount] = useState<Account | null>(savedAccount);
-  const [tab, setTab] = useState(() => homeOf(savedAccount()?.role));
+  const [tab, showTab] = useState(() => homeOf(savedAccount()?.role));
+  // The page you are on stays until the next one is ready, instead of flashing a loading message.
+  const setTab = useCallback((t: string) => startTransition(() => showTab(t)), []);
   const [data, setData] = useState<Data>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -101,6 +129,12 @@ const App: React.FC = () => {
   }, []);
 
   // Opening the app again: renew the session first, so a role change or a closed account takes effect.
+  // Once the first page is up, fetch the others in the background so they open at once, even if the signal drops.
+  useEffect(() => {
+    if (loading || !account || (navigator as any).connection?.saveData) return;
+    const t = setTimeout(() => getNavItems(role, account as any).forEach(i => PAGES[i.tab]?.().catch(() => { })), 1200);
+    return () => clearTimeout(t);
+  }, [loading, account?.id, role]);
   const renewed = useRef(false);
   useEffect(() => {
     if (!account) return;
@@ -270,5 +304,4 @@ const App: React.FC = () => {
     </NotificationManager>
   );
 };
-const RosterPage = lazy(() => import('./components/RosterManager'));
 export default App;

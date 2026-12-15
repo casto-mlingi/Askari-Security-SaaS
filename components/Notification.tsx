@@ -93,7 +93,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({ childr
     duration?: number;
   }>>([]);
 
-  const showNotification = (type: NotificationType, message: string, duration = 5000) => {
+  const showNotification = (type: NotificationType, message: string, duration = type === 'error' || type === 'warning' ? 9000 : 5000) => {
     let id: string;
     try {
       id = (crypto as any)?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

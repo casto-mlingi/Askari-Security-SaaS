@@ -35,7 +35,7 @@ const GuardOperations: React.FC<Props> = ({ guard, site, sites, supervisor, anno
     try { p = await locate(); } catch (e: any) { return notify('error', e?.code === 1 ? 'AMINI cannot see your location. Allow location for this site in your browser, then try again.' : 'Your location was not found. Step outside for a moment and try again.'); }
     const r = await api.post<AttendanceLog>('/ops/attendance', { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy });
     if (!r.data) return notify('error', r.error || 'Check-in did not work.');
-    if (r.data.status === 'rejected') return notify('error', `You are ${r.data.distance_meters} m from ${r.data.site_name}. Move closer and try again. The control room has been told.`);
+    if (r.data.status === 'rejected') return notify('error', `You are ${r.data.distance_meters >= 1000 ? `${(r.data.distance_meters / 1000).toFixed(1)} km` : `${r.data.distance_meters} m`} from ${r.data.site_name}. Move closer and try again. The control room has been told.`);
     notify('success', `Checked in at ${r.data.site_name}.`); onChanged(['attendance']);
   });
   const checkOut = () => run('out', async () => { const r = await api.post('/ops/attendance/checkout'); if (r.error) return notify('error', r.error); notify('success', 'Checked out. Thank you.'); onChanged(['attendance']); });
