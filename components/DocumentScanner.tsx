@@ -134,7 +134,7 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
       {/* Main View Area */}
       <div 
         ref={containerRef}
-        className="relative w-full max-w-2xl h-full flex-grow flex items-center justify-center mt-4 mb-4 overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-2xl"
+        className="relative w-full max-w-2xl h-full flex-grow flex items-center justify-center mt-4 mb-4 overflow-hidden rounded-2xl border border-white/10 bg-primary-dark shadow-2xl"
       >
         {mode === 'capture' ? (
           <>

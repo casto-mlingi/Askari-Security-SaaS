@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Inbox } from 'lucide-react';
 
 export const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ');
@@ -66,7 +66,7 @@ export const PageHeader: React.FC<{ title: string; description?: string; childre
 );
 
 export interface TabItem<T extends string = string> { id: T; label: string; count?: number }
-export function Tabs<T extends string>({ items, value, onChange, label }: { items: TabItem<T>[]; value: T; onChange: (id: T) => void; label: string }) {
+export function Tabs<T extends string>({ items, value, onChange, label }: { items: TabItem<NoInfer<T>>[]; value: T; onChange: (id: NoInfer<T>) => void; label: string }) {
   return (
     <div className="border-b border-slate-300 overflow-x-auto no-scrollbar" role="group" aria-label={label}>
       <div className="flex gap-1 min-w-max">
@@ -164,11 +164,32 @@ export const Modal: React.FC<{ title: string; description?: string; onClose: () 
   );
 };
 
-export const ConfirmModal: React.FC<{ title: string; body: React.ReactNode; confirmLabel: string; onConfirm: () => void; onClose: () => void }> = ({ title, body, confirmLabel, onConfirm, onClose }) => (
+export const ConfirmModal: React.FC<{ title: string; body: React.ReactNode; confirmLabel: string; danger?: boolean; onConfirm: () => void; onClose: () => void }> = ({ title, body, confirmLabel, danger = true, onConfirm, onClose }) => (
   <Modal title={title} onClose={onClose} footer={<>
     <button type="button" data-autofocus className="btn btn-secondary" onClick={onClose}>Cancel</button>
-    <button type="button" className="btn btn-danger" onClick={() => { onConfirm(); onClose(); }}>{confirmLabel}</button>
+    <button type="button" className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} onClick={() => { onConfirm(); onClose(); }}>{confirmLabel}</button>
   </>}>
     <p className="text-slate-700">{body}</p>
   </Modal>
 );
+
+export const notify = (type: 'success' | 'error' | 'warning' | 'info', message: string) => (window as any).showNotification?.(type, message);
+
+/** A confirmation that needs a written reason, such as blacklisting. Stays open if the server refuses. */
+export const ReasonModal: React.FC<{ title: string; body?: string; label?: string; confirmLabel: string; danger?: boolean; onConfirm: (reason: string) => Promise<boolean | void>; onClose: () => void }> = ({ title, body, label = 'Reason', confirmLabel, danger, onConfirm, onClose }) => {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => { if (busy || !reason.trim()) return; setBusy(true); const ok = await onConfirm(reason.trim()); setBusy(false); if (ok !== false) onClose(); };
+  return (
+    <Modal title={title} description={body} onClose={onClose} footer={<>
+      <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+      <button type="button" className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} disabled={busy || !reason.trim()} onClick={send}>{busy ? 'Saving' : confirmLabel}</button>
+    </>}>
+      <label className="block"><span className="field-label">{label}</span><textarea data-autofocus rows={4} className="field" value={reason} onChange={e => setReason(e.target.value)} /></label>
+    </Modal>
+  );
+};
+
+export const formatTime = (value?: string | null) => (value ? new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+/** Today's date here, as 2026-12-15. */
+export const isoDay = (d: Date | number = Date.now()) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };

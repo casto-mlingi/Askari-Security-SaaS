@@ -1,307 +1,38 @@
-
-
-import React, { useMemo } from 'react';
-import { Guard } from '../types';
+import React, { useState } from 'react';
+import { Guard, IncidentReport } from '../types';
 import AvatarImage from './AvatarImage';
-import { humanize, statusLabel } from './ui';
 import DocumentViewerDialog from './DocumentViewerDialog';
+import { api } from '../services/api';
+import { ageFrom, Badge, EmptyState, formatDate, formatTZS, humanize, Modal, notify, ScoreBar } from './ui';
 
-interface GuardProfileProps {
-  guard: Guard;
-}
+const DOCS: Array<[keyof Guard, string]> = [['nida_front_url', 'NIDA card'], ['birth_cert_url', 'Birth certificate'], ['application_letter_url', 'Application letter'], ['residence_letter_url', 'Residence letter'], ['medical_report_url', 'Medical report'], ['police_clearance_url', 'Police clearance'], ['cv_url', 'CV'], ['employment_contract_url', 'Employment contract']];
 
-const calculateAge = (dob: string): number | null => {
-  if (!dob) return null;
-  const birth = new Date(dob);
-  const now = new Date();
-  if (isNaN(birth.getTime())) return null;
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) {
-    age--;
-  }
-  return age;
-};
-
-const SectionHeader: React.FC<{ title: string; icon: React.ReactNode }> = ({ title, icon }) => (
-  <div className="flex items-center gap-3 mb-6">
-    <div className="w-8 h-8 bg-primary/10 text-primary rounded-lg flex items-center justify-center">
-      {icon}
-    </div>
-    <h3 className="text-xs font-semibold text-slate-900">{title}</h3>
-    <div className="h-px flex-grow bg-slate-100" />
-  </div>
-);
-
-const DetailItem: React.FC<{ label: string; value?: string | number; mono?: boolean }> = ({ label, value, mono }) => (
-  <div className="flex flex-col gap-1">
-    <span className="text-xs font-semibold text-slate-500">{label}</span>
-    <span className={`text-sm font-medium text-slate-700 ${mono ? 'tabular-nums' : ''}`}>
-      {value || 'Not Disclosed'}
-    </span>
-  </div>
-);
-
-const DocumentLink: React.FC<{ label: string; url?: string; onView?: (url: string, title: string) => void; }> = ({ label, url, onView }) => {
-  if (!url) return null;
+const GuardProfile: React.FC<{ guard: Guard; incidents: IncidentReport[] }> = ({ guard: first, incidents }) => {
+  const [g, setG] = useState(first);
+  const [view, setView] = useState<{ url: string; title: string } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const d: any = g.dossier_data || {};
+  const [v, setV] = useState({ phone: g.phone || '', physical_address: g.physical_address || d.physical_address || '', emergency_contact: g.emergency_contact || d.emergency_contact || '' });
+  const save = async (e: React.FormEvent) => { e.preventDefault(); const r = await api.patch<Guard>(`/guards/${g.id}`, v); if (!r.data) return notify('error', r.error || 'Not saved.'); setG(r.data); setEditing(false); notify('success', 'Your details are saved.'); };
+  const row = (label: string, value: React.ReactNode) => <div className="py-2.5 grid grid-cols-[9.5rem_minmax(0,1fr)] gap-3"><dt className="text-slate-600">{label}</dt><dd className="font-medium break-words">{value || 'Not given'}</dd></div>;
+  const docs = DOCS.filter(([k]) => g[k]);
   return (
-    <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-      <div className="flex items-center gap-3">
-        <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2-2z" /></svg>
-        <span className="text-xs font-medium text-slate-600 truncate">{label}</span>
-      </div>
-      <button onClick={() => onView && url && onView(url, label)} className="text-xs font-semibold text-primary hover:underline">View File</button>
+    <div className="max-w-2xl mx-auto space-y-5">
+      <section className="ocean rounded-2xl p-5 sm:p-6 flex items-center gap-5">
+        <AvatarImage filename={g.passport_photo_url} alt={g.full_name} className="w-20 h-20 rounded-xl object-cover" />
+        <div className="min-w-0 grow"><h1 className="text-2xl">{g.full_name}</h1><p className="tabular-nums">{g.nida_number}</p></div>
+        <div className="text-right"><p className="font-display text-4xl font-semibold tabular-nums leading-none">{Math.round(Number(g.performance_score ?? 100))}%</p><p className="text-[15px]">Score</p></div>
+      </section>
+      <section className="panel p-5"><div className="flex items-center justify-between"><h2 className="text-xl">My details</h2><button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>Change contact details</button></div>
+        <dl className="mt-2 divide-y divide-slate-200">{row('Phone', g.phone)}{row('Address', v.physical_address)}{row('In an emergency', v.emergency_contact)}{row('Date of birth', g.dob && `${formatDate(g.dob)} (${ageFrom(g.dob)} years)`)}{row('Next of kin', [g.next_of_kin_name, g.next_of_kin_phone].filter(Boolean).join(', '))}{row('Uniform', [g.uniform_shirt_size && `Shirt ${g.uniform_shirt_size}`, g.uniform_boot_size && `Boots ${g.uniform_boot_size}`].filter(Boolean).join(', '))}{row('Training', (g.security_training || []).map(t => humanize(t)).join(', '))}</dl></section>
+      <section className="panel p-5"><h2 className="text-xl">My contract</h2><dl className="mt-2 divide-y divide-slate-200">{row('From', formatDate(g.contract_start_date))}{row('To', formatDate(g.contract_end_date) || 'No end date')}{row('Monthly pay', g.agreed_salary ? formatTZS(Number(g.agreed_salary)) : '')}{row('NSSF number', g.nssf_number)}</dl></section>
+      <section className="panel"><div className="px-5 pt-4 pb-3 flex items-center justify-between gap-3"><h2 className="text-xl">My incidents</h2><ScoreBar value={g.performance_score ?? 100} /></div>
+        {incidents.length ? <ul className="divide-y divide-slate-200 border-t border-slate-200">{incidents.map(i => <li key={i.id} className="px-5 py-3"><div className="flex items-start justify-between gap-3"><p className="text-sm text-slate-600">{formatDate(i.created_at)}</p><Badge tone={i.penalty_points ? 'bad' : 'neutral'}>{i.penalty_points ? `−${i.penalty_points} points` : 'No points lost'}</Badge></div><p className="whitespace-pre-wrap">{i.notes}</p>{i.evidence_url && <button type="button" className="text-primary-dark underline mt-1" onClick={() => setView({ url: i.evidence_url!, title: 'Evidence' })}>See the photo</button>}</li>)}</ul> : <EmptyState title="No incidents" hint="Keep it up." />}</section>
+      <section className="panel p-5"><h2 className="text-xl">My documents</h2>{docs.length ? <ul className="mt-2 divide-y divide-slate-200">{docs.map(([k, l]) => <li key={k} className="py-2 flex items-center justify-between gap-3"><span>{l}</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setView({ url: String(g[k]), title: l })}>Open</button></li>)}</ul> : <p className="text-slate-600 mt-1">No documents on file.</p>}</section>
+      {editing && <Modal title="Change contact details" description="To change anything else, speak to HR." onClose={() => setEditing(false)} footer={<><button type="button" className="btn btn-secondary" onClick={() => setEditing(false)}>Cancel</button><button type="submit" form="contact" className="btn btn-primary">Save</button></>}>
+        <form id="contact" className="space-y-4" onSubmit={save}>{([['phone', 'Phone', 'tel'], ['physical_address', 'Address', 'text'], ['emergency_contact', 'Who to call in an emergency, with phone number', 'text']] as const).map(([k, l, t]) => <label key={k} className="block"><span className="field-label">{l}</span><input required type={t} className="field" value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>)}</form></Modal>}
+      <DocumentViewerDialog isOpen={!!view} url={view?.url || ''} title={view?.title || ''} onClose={() => setView(null)} />
     </div>
   );
 };
-
-const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
-  const age = useMemo(() => calculateAge(guard.dob), [guard.dob]);
-  const [viewer, setViewer] = React.useState<{ isOpen: boolean; url: string; title: string }>({
-    isOpen: false,
-    url: '',
-    title: ''
-  });
-
-  const handleRequestUpdate = () => {
-    alert("Your request to update your profile has been sent to HR for review.");
-  };
-
-  const handleViewDocument = (url: string, title: string) => {
-    // Database contains ONLY filenames. Hardcode the prefix.
-    const fullUrl = `https://api.amini.co.tz/uploads/${url}`;
-    setViewer({ isOpen: true, url: fullUrl, title });
-  };
-
-  return (
-    <div className="max-w-2xl mx-auto space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header Summary */}
-      <div className="bg-slate-900 rounded-2xl p-6 md:p-6 text-white relative overflow-hidden shadow-2xl">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-primary/20 rounded-full -mr-32 -mt-32 blur-3xl" />
-        <div className="relative z-10 flex items-center gap-6">
-          <span className="w-20 h-20 rounded-2xl overflow-hidden border border-white/20 shadow-xl">
-            {guard.passport_photo_url
-              ? <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} className="w-20 h-20 object-cover" fallbackLetter={guard.full_name?.[0] || 'G'} />
-              : <div className="w-20 h-20 rounded-2xl bg-white text-primary flex items-center justify-center text-2xl font-semibold shadow-xl">{guard.full_name?.[0] || 'G'}</div>}
-          </span>
-          <div>
-            <h2 className="text-2xl font-semibold leading-none">{guard.full_name}</h2>
-            <div className="flex items-center gap-3 mt-3">
-              <span className={`px-3 py-1 rounded-lg text-xs font-semibold border ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted')
-                ? 'bg-red-50 text-red-600 border-red-100'
-                : 'bg-primary/20 text-primary-light border-white/10'
-                }`}>
-                {(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted') ? 'Blacklisted' : 'Active Duty'}
-              </span>
-              <span className="text-xs tabular-nums text-white/75 font-medium">ID: {guard.id.slice(0, 8)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4 mt-5 pt-8 border-t border-white/5">
-          <div>
-            <p className="text-xs font-semibold text-white/75 mb-1">Performance</p>
-            <p className="text-2xl font-semibold tabular-nums text-emerald-400">{guard.performance_score || 100}%</p>
-            <div className="mt-3">
-              <p className="text-xs font-semibold text-white/75 mb-1">Readiness</p>
-              <p className="text-xl font-semibold tabular-nums text-primary-light">{typeof guard.readiness_score === 'number' ? guard.readiness_score : 0}%</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-xs font-semibold text-white/75 mb-1">Status</p>
-            <p className={`text-lg font-semibold tracking-tight ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted') ? 'text-red-400' : 'text-white/90'
-              }`}>
-              {statusLabel(guard.status || 'active')}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Dossier Content */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6 md:p-6 space-y-5">
-
-        {/* Identity Registry */}
-        <section>
-          <SectionHeader title="Personal Details" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" strokeWidth="2.5" /></svg>} />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6">
-            <DetailItem label="NIDA Number" value={guard.nida_number} mono />
-            <DetailItem label="Phone Number" value={guard.phone} mono />
-            <DetailItem label="Date of Birth" value={guard.dob} />
-            <DetailItem label="Age" value={age ? `${age} Years` : undefined} />
-            <DetailItem label="Current Shift" value={humanize(guard.current_shift) || 'Not assigned'} />
-            <DetailItem label="Armed Status" value={guard.is_armed ? 'Armed' : 'Unarmed'} />
-          </div>
-        </section>
-
-        <section>
-          <SectionHeader title="Dossier" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M3 7h18M3 12h18M3 17h18" strokeWidth="2.5" /></svg>} />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6">
-            <DetailItem label="Physical Address" value={(guard as any)?.dossier_data?.physical_address || 'N/A'} />
-            <DetailItem label="Emergency Contact" value={(guard as any)?.dossier_data?.emergency_contact || 'N/A'} />
-            <DetailItem label="Shirt Size" value={(guard as any)?.dossier_data?.uniform_shirt_size || 'N/A'} />
-            <DetailItem label="Boot Size" value={(guard as any)?.dossier_data?.uniform_boot_size || 'N/A'} />
-          </div>
-          <div className="mt-6 p-6 bg-slate-50 border border-slate-100 rounded-2xl">
-            <p className="text-xs font-semibold text-slate-500 mb-3">Guarantors</p>
-            {Array.isArray(guard.guarantors) && guard.guarantors.length > 0 ? (
-              <div className="space-y-4">
-                {guard.guarantors.map((g, i) => (
-                  <div key={g.id} className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-3">
-                    <DetailItem label={`Guarantor #${i + 1} Name`} value={g.name} />
-                    <DetailItem label={`Guarantor #${i + 1} Phone`} value={g.phone} mono />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs font-medium text-slate-400">No guarantors listed.</p>
-            )}
-          </div>
-        </section>
-
-        <section>
-          <SectionHeader title="Security Training" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 6v12m6-6H6" strokeWidth="2.5" /></svg>} />
-          {Array.isArray((guard as any).security_training) && (guard as any).security_training.length > 0 ? (
-            <div className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
-              <p className="text-sm font-medium text-slate-700">{(guard as any).security_training.join(', ')}</p>
-            </div>
-          ) : (
-            <p className="text-xs font-medium text-slate-400">No training listed.</p>
-          )}
-        </section>
-
-        {/* Support Network */}
-        <section>
-          <SectionHeader title="Contacts" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" strokeWidth="2.5" /></svg>} />
-          <div className="space-y-5">
-            {guard.guarantors?.map((g, i) => (
-              <div key={g.id} className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6 p-6 bg-slate-50 border border-slate-100 rounded-2xl">
-                <DetailItem label={`Guarantor #${i + 1} Name`} value={g.name} />
-                <DetailItem label={`Guarantor #${i + 1} Phone`} value={g.phone} mono />
-              </div>
-            ))}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6 pt-8 border-t border-slate-100">
-              <DetailItem label="Next of Kin Name" value={guard.next_of_kin_name} />
-              <DetailItem label="Next of Kin Phone" value={guard.next_of_kin_phone} mono />
-            </div>
-          </div>
-        </section>
-
-        {/* Academic History */}
-        <section>
-          <SectionHeader title="Education" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 14l9-5-9-5-9 5 9 5z" strokeWidth="2.5" /><path d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" strokeWidth="2.5" /></svg>} />
-          <div className="space-y-4">
-            {guard.education_history.length > 0 ? (
-              guard.education_history.map(edu => (
-                <div key={edu.id} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-900 tracking-tight">{edu.level?.replace('_', ' ')}</p>
-                    <p className="text-xs font-medium text-slate-500 mt-0.5">Completed: {edu.year}</p>
-                  </div>
-                  {edu.weapon_proficiency === 'pass' && (
-                    <span className="text-xs font-semibold bg-emerald-100 text-emerald-700 px-2 py-1 rounded border border-emerald-200">Armed Certified</span>
-                  )}
-                </div>
-              ))
-            ) : (
-              <p className="text-xs font-medium text-slate-400">No education history found.</p>
-            )}
-          </div>
-        </section>
-
-        {/* Incident History */}
-        <section>
-          <SectionHeader title="Incident History" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 8v4l3 3M12 2a10 10 0 100 20 10 10 0 000-20z" strokeWidth="2.5" /></svg>} />
-          {Array.isArray((guard as any).incidents) && (guard as any).incidents.length > 0 ? (
-            <div className="space-y-3">
-              {(guard as any).incidents.map((inc: any) => (
-                <div key={inc.id || inc.created_at} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">{inc.incident_code || inc.code || 'INCIDENT'}</span>
-                    <span className="text-xs font-medium text-slate-500">{new Date(inc.created_at || inc.date || new Date()).toLocaleDateString()}</span>
-                  </div>
-                  <p className="mt-2 text-sm font-medium text-slate-700">{inc.formal_report || inc.description || 'No description'}</p>
-                  {inc.evidence_url && (
-                    <div className="mt-3 flex items-center gap-3">
-                      <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
-                      {/\.(png|jpe?g|gif|webp)$/i.test(String(inc.evidence_url)) ? (
-                        <img src={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} alt="Evidence" className="h-16 w-16 object-cover rounded-lg border border-slate-200" />
-                      ) : (
-                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-xs font-semibold text-primary hover:underline">Download Attachment</a>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : Array.isArray((guard as any).disciplinary_records) && (guard as any).disciplinary_records.length > 0 ? (
-            <div className="space-y-3">
-              {(guard as any).disciplinary_records.map((inc: any) => (
-                <div key={inc.id || inc.created_at} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">{inc.incident_code || 'INCIDENT'}</span>
-                    <span className="text-xs font-medium text-slate-500">{new Date(inc.created_at || new Date()).toLocaleDateString()}</span>
-                  </div>
-                  <p className="mt-2 text-sm font-medium text-slate-700">{inc.formal_report || 'No description'}</p>
-                  {inc.evidence_url && (
-                    <div className="mt-3 flex items-center gap-3">
-                      <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
-                      {/\.(png|jpe?g|gif|webp)$/i.test(String(inc.evidence_url)) ? (
-                        <img src={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} alt="Evidence" className="h-16 w-16 object-cover rounded-lg border border-slate-200" />
-                      ) : (
-                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-xs font-semibold text-primary hover:underline">Download Attachment</a>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs font-medium text-slate-400">No incidents recorded.</p>
-          )}
-        </section>
-
-        {/* Documents */}
-        <section>
-          <SectionHeader title="Documents" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2-2z" strokeWidth="2.5" /></svg>} />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <DocumentLink label="NIDA Document" url={guard.nida_front_url} onView={handleViewDocument} />
-            <DocumentLink label="Birth Certificate" url={guard.birth_cert_url} onView={handleViewDocument} />
-            <DocumentLink label="Residence Letter" url={guard.residence_letter_url} onView={handleViewDocument} />
-            <DocumentLink label="Employment Contract" url={guard.employment_contract_url} onView={handleViewDocument} />
-            {/* Add guarantor letters here if they were globally viewable, otherwise they are nested under guarantors */}
-            {guard.guarantors?.map((g, i) => (
-              <React.Fragment key={g.id}>
-                <DocumentLink label={`Guarantor #${i + 1} Letter`} url={g.letter_url} onView={handleViewDocument} />
-                <DocumentLink label={`Guarantor #${i + 1} Residence`} url={g.residence_letter_url} onView={handleViewDocument} />
-              </React.Fragment>
-            ))}
-            {guard.education_history?.map(edu => (
-              edu.certificate_url && <DocumentLink key={edu.id} label={`${edu.level?.replace('_', ' ')} Cert (${edu.year})`} url={edu.certificate_url} onView={handleViewDocument} />
-            ))}
-          </div>
-        </section>
-
-        {/* Action Controls */}
-        <div className="pt-10 border-t border-slate-100 flex flex-col items-center gap-6">
-          <p className="text-xs text-slate-500 font-medium text-center max-w-sm">
-            To change your profile information, you must submit an update request to HR.
-          </p>
-          <button
-            onClick={handleRequestUpdate}
-            className="w-full h-11 bg-primary text-white font-semibold text-xs rounded-lg hover:bg-primary-dark transition-all shadow-slate-200"
-          >
-            Request Profile Update
-          </button>
-        </div>
-      </div>
-      <DocumentViewerDialog
-        isOpen={viewer.isOpen}
-        onClose={() => setViewer(prev => ({ ...prev, isOpen: false }))}
-        url={viewer.url}
-        title={viewer.title}
-      />
-    </div>
-  );
-};
-
 export default GuardProfile;

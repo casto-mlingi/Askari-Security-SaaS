@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, TriangleAlert } from 'lucide-react';
 import { Company, DisciplinaryCode, Guard, IncidentReport, LeaveRequest, Profile, Site, UserRole } from '../types';
-import { ConfirmModal, cx, EmptyState, formatDate, Initial, PageHeader, ScoreBar, statusOf, StatStrip } from './ui';
+import { cx, EmptyState, formatDate, Initial, PageHeader, ReasonModal, ScoreBar, statusOf, StatStrip } from './ui';
 import { canOpen } from './navigation';
 
 export interface RedAlert { guard_id: string; full_name: string; company_name: string | null; incident_description?: string | null }
@@ -18,7 +18,7 @@ interface DashboardProps {
   userRole: UserRole | string | null;
   loading?: boolean;
   onOpenGuard: (guard: Guard) => void;
-  onBlacklist: (guardId: string) => void;
+  onBlacklist: (guardId: string, reason: string) => Promise<boolean>;
   onNavigate: (tab: string) => void;
 }
 
@@ -182,7 +182,7 @@ const Dashboard: React.FC<DashboardProps> = ({ guards, sites, incidents, discipl
         </div>
       </div>
 
-      {toBlacklist && <ConfirmModal title={`Blacklist ${toBlacklist.full_name}?`} body="They are removed from their site straight away and no company can hire them until they are reinstated." confirmLabel="Blacklist" onConfirm={() => onBlacklist(toBlacklist.guard_id)} onClose={() => setToBlacklist(null)} />}
+      {toBlacklist && <ReasonModal danger title={`Blacklist ${toBlacklist.full_name}?`} body="They are removed from their site straight away and no company can hire them until they are reinstated." confirmLabel="Blacklist" onConfirm={reason => onBlacklist(toBlacklist.guard_id, reason)} onClose={() => setToBlacklist(null)} />}
     </div>
   );
 };

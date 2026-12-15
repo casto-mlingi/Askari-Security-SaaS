@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { Guard, Site, Profile, IncidentReport, DisciplinaryCode, UserRole, ResubmitRequest } from '../types';
 import { analyzeGuardDossier } from '../services/ai';
 import FileUploader from './FileUploader';
-import { api } from '../services/api';
+import { api, fileUrl } from '../services/api';
 import AvatarImage from './AvatarImage';
 import DocumentViewerDialog from './DocumentViewerDialog';
 import {
@@ -15,7 +15,7 @@ import {
 import ForensicDisclosure from './ForensicDisclosure';
 
 import VettingList from './VettingList';
-import { EmptyState, formatDate, PageHeader, Tabs } from './ui';
+import { ConfirmModal, EmptyState, formatDate, PageHeader, ReasonModal, Tabs } from './ui';
 
 interface VettingWorkflowProps {
   guards: Guard[];
@@ -24,8 +24,9 @@ interface VettingWorkflowProps {
   companies?: { id: string; name: string; address?: string }[];
   incidents: IncidentReport[];
   disciplinaryCodes: DisciplinaryCode[];
-  onLock: (guardId: string, companyId: string, notes: string, schedule?: { date: string; location: string }) => void;
-  onFinalize: (guardId: string, result: 'pass' | 'fail' | 'blacklisted', terms?: any, rejectionReason?: string) => void;
+  onLock: (guardId: string, companyId: string, notes: string, schedule?: { date: string; location: string }) => Promise<boolean>;
+  onFinalize: (guardId: string, result: 'pass' | 'fail' | 'blacklisted', terms?: any, rejectionReason?: string) => Promise<boolean>;
+  onGuardChanged?: (guardId: string, updates: Partial<Guard>) => void;
   currentUser?: Profile | null;
   resubmitRequests?: ResubmitRequest[];
   onResubmitDecision?: (requestId: string, guardId: string, decision: 'approved' | 'rejected') => void;
@@ -41,13 +42,13 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   disciplinaryCodes,
   onLock,
   onFinalize,
+  onGuardChanged,
   currentUser,
   resubmitRequests = [],
   onResubmitDecision,
   readOnly = false
 }) => {
   const isPrivileged = currentUser?.role === UserRole.SYSTEM_HR || currentUser?.role === UserRole.SUPER_ADMIN;
-  const isSystemHR = currentUser?.role === UserRole.SYSTEM_HR || currentUser?.role === UserRole.SUPER_ADMIN;
   const isCompanyHR = currentUser?.role === UserRole.HR_OFFICER || currentUser?.role === UserRole.COMPANY_ADMIN;
   const [activeTab, setActiveTab] = useState<'marketplace' | 'submitted' | 'interviews' | 'resubmits' | 'hired' | 'blacklisted'>('marketplace');
   const [selectedGuard, setSelectedGuard] = useState<Guard | null>(null);
@@ -68,7 +69,6 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
 
   // Hiring State
   const [deploymentSite, setDeploymentSite] = useState('');
-  const [deploymentSupervisor, setDeploymentSupervisor] = useState('');
   const [salary, setSalary] = useState<number>(300000);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -83,9 +83,9 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   const [decisionMode, setDecisionMode] = useState<'view' | 'hire' | 'reject' | 'blacklist'>('view');
 
   // AI State
-  const [aiAnalysis, setAiAnalysis] = useState<{ score: number, reasoning: string, flags: string[] } | null>(null);
+  const [aiAnalysis, setAiAnalysis] = useState<{ id: string, score: number, reasoning: string, flags: string[] } | null>(null);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
-  const [locallyRejectedIds, setLocallyRejectedIds] = useState<string[]>([]);
+  const [asking, setAsking] = useState<{ kind: 'approve' | 'improve' | 'reinstate'; guard: Guard } | null>(null);
 
   // Document Viewer State
   const [viewer, setViewer] = useState<{ isOpen: boolean; url: string; title: string }>({
@@ -108,9 +108,8 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
       return status === 'interviewing' || status === 'pending';
     };
     const compId = currentUser?.company_id;
-    return guards.filter(g => s(g) && String(g.company_id || '') === String(compId || '') && !locallyRejectedIds.includes(g.id));
-  }, [guards, currentUser?.company_id, locallyRejectedIds]);
-  const supervisors = useMemo(() => profiles.filter(p => p.role === UserRole.SUPERVISOR), [profiles]);
+    return guards.filter(g => s(g) && (isPrivileged || String(g.company_id || '') === String(compId || '')));
+  }, [guards, currentUser?.company_id, isPrivileged]);
   const selectedSiteObj = useMemo(() => sites.find(s => s.id === deploymentSite) || null, [sites, deploymentSite]);
   const siteSupervisorProfile = useMemo(() => profiles.find(p => p.id === selectedSiteObj?.supervisor_id), [profiles, selectedSiteObj?.supervisor_id]);
   const hiredGuards = useMemo(() => {
@@ -128,85 +127,39 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
     });
   }, [guards]);
 
-  const handleLockSubmit = () => {
-    let targetCompanyId = currentUser?.company_id || '';
-    if (isPrivileged) {
-      targetCompanyId = selectedCompanyId || '';
-    }
-    if (!selectedGuard || !targetCompanyId) {
-      alert(isPrivileged ? "Select a Company to call for interview." : "You must be logged in as a Company Admin or HR to lock applicants.");
-      return;
-    }
-    onLock(selectedGuard.id, targetCompanyId, lockNote, { date: interviewDate, location: interviewLocation || defaultCompanyAddress || 'Company Office' });
-    setSelectedGuard(null);
-    setLockNote('');
-    setInterviewDate('');
-    setInterviewLocation('');
-    setSelectedCompanyId('');
+  const notify = (type: string, message: string) => (window as any).showNotification?.(type, message);
+  const handleLockSubmit = async () => {
+    const targetCompanyId = isPrivileged ? selectedCompanyId : currentUser?.company_id || '';
+    if (!selectedGuard) return;
+    if (!targetCompanyId) return notify('error', 'Choose a company for the interview.');
+    setIsProcessing(true);
+    const ok = await onLock(selectedGuard.id, targetCompanyId, lockNote, { date: interviewDate, location: interviewLocation || defaultCompanyAddress || 'Company Office' });
+    setIsProcessing(false);
+    if (!ok) return;
+    setSelectedGuard(null); setLockNote(''); setInterviewDate(''); setInterviewLocation(''); setSelectedCompanyId('');
     setActiveTab('interviews');
   };
 
-
   const handleRunAI = async (guard: Guard) => {
-    setAnalyzingId(guard.id);
-    const result = await analyzeGuardDossier(guard);
-    setAiAnalysis({
-      score: result.reliability_score,
-      reasoning: result.reasoning,
-      flags: result.risk_flags
-    });
+    setAnalyzingId(guard.id); setAiAnalysis(null);
+    try {
+      const r = await analyzeGuardDossier(guard, incidents.filter(i => i.guard_id === guard.id));
+      setAiAnalysis({ id: guard.id, score: Number(r.reliability_score) || 0, reasoning: String(r.reasoning || ''), flags: Array.isArray(r.risk_flags) ? r.risk_flags : [] });
+    } catch (e: any) { notify('error', e.message); }
     setAnalyzingId(null);
   };
 
   const handleHireSubmit = async () => {
     if (!selectedGuard) return;
-    if (!deploymentSite || !startDate || !salary) {
-      alert("Please configure the deployment contract fully (Site, Start Date, Salary).");
-      return;
-    }
-
+    if (!deploymentSite || !startDate || !salary) return notify('error', 'Choose a site, a start date and a salary.');
+    if (!selectedSiteObj?.supervisor_id) return notify('error', `${selectedSiteObj?.name || 'This site'} has no supervisor. Set one on the Sites page first.`);
     setIsProcessing(true);
-
-    try {
-      let finalContractUrl = contractUrl || '';
-      try {
-        if (contractUrl && contractUrl.startsWith('data:')) {
-          // Placeholder for future upload logic if needed, currently preserves URL
-          finalContractUrl = contractUrl;
-        }
-      } catch (e) {
-        console.warn("Contract URL processing failed:", e);
-      }
-
-      const supervisorId = selectedSiteObj?.supervisor_id || deploymentSupervisor || '';
-      const terms = {
-        siteId: deploymentSite,
-        supervisorId,
-        salary: Number(salary),
-        startDate,
-        endDate,
-        contractUrl: finalContractUrl || 'generated_contract_v1.pdf',
-        signed: false,
-        interviewDate: hireInterviewDate || interviewDate || '',
-        interviewNotes: hireInterviewNotes || lockNote || ''
-      };
-
-      const success = await onFinalize(selectedGuard.id, 'pass', terms);
-
-      // If we got a return value from onFinalize, we can use it, otherwise assume handled by notifications
-      if (success !== false) {
-        const siteName = selectedSiteObj?.name || 'Selected Site';
-        const supName = siteSupervisorProfile?.full_name || 'Assigned Supervisor';
-        (window as any).showNotification?.('success', `Guard successfully deployed to ${siteName} under Supervisor ${supName}.`);
-        setLastDeployment({ guard: selectedGuard, site: selectedSiteObj || null, supervisor: siteSupervisorProfile || null, contractUrl: finalContractUrl || '', interviewDate: terms.interviewDate, interviewNotes: terms.interviewNotes });
-        setHireSuccess(true);
-      }
-    } catch (error) {
-      console.error("Error during hire submission:", error);
-      (window as any).showNotification?.('error', 'Deployment failed. Please check your connection and try again.');
-    } finally {
-      setIsProcessing(false);
-    }
+    const terms = { siteId: deploymentSite, supervisorId: selectedSiteObj.supervisor_id, salary: Number(salary), startDate, endDate, contractUrl, interviewDate: hireInterviewDate || interviewDate || '', interviewNotes: hireInterviewNotes || lockNote || '' };
+    const ok = await onFinalize(selectedGuard.id, 'pass', terms);
+    setIsProcessing(false);
+    if (!ok) return;
+    setLastDeployment({ guard: selectedGuard, site: selectedSiteObj, supervisor: siteSupervisorProfile || null, contractUrl, interviewDate: terms.interviewDate, interviewNotes: terms.interviewNotes });
+    setHireSuccess(true);
   };
 
   const handlePrintDeploymentLetter = () => {
@@ -228,6 +181,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
       { label: 'Previous Employer Letter', ok: !!g.previous_employer_letter_url },
     ];
     const siteLoc = s ? `${s.lat}, ${s.lng}` : 'Not provided';
+    const esc = (v?: string | null) => String(v || '—').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const html = `
       <!doctype html>
       <html>
@@ -265,22 +219,22 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
             </div>
             <div class="section">
               <div class="label">Guard Details</div>
-              <div>Full Name: ${g.full_name || '—'}</div>
-              <div>ID Number: ${g.nida_number || '—'}</div>
-              <div>Phone: ${g.phone || '—'}</div>
+              <div>Full Name: ${esc(g.full_name)}</div>
+              <div>ID Number: ${esc(g.nida_number)}</div>
+              <div>Phone: ${esc(g.phone)}</div>
             </div>
             <div class="section">
               <div class="label">Site Details</div>
-              <div>Site Name: ${s?.name || '—'}</div>
+              <div>Site Name: ${esc(s?.name)}</div>
               <div>Location: ${siteLoc}</div>
-              <div>Supervisor: ${sup?.full_name || '—'}</div>
-              <div>Supervisor Phone: ${(sup as any)?.phone || '—'}</div>
+              <div>Supervisor: ${esc(sup?.full_name)}</div>
+              <div>Supervisor Phone: ${esc((sup as any)?.phone)}</div>
             </div>
             <div class="section">
               <div class="label">Interview</div>
-              <div>Date: ${info.interviewDate || '—'}</div>
-              <div>Notes: ${info.interviewNotes || '—'}</div>
-              <div>Contract: ${info.contractUrl ? `<a href="${info.contractUrl}" target="_blank">View</a>` : '—'}</div>
+              <div>Date: ${esc(info.interviewDate)}</div>
+              <div>Notes: ${esc(info.interviewNotes)}</div>
+              <div>Contract: ${info.contractUrl ? `<a href="${esc(fileUrl(info.contractUrl))}" target="_blank">View</a>` : '—'}</div>
             </div>
             <div class="section">
               <div class="label">Vetting Checklist</div>
@@ -303,84 +257,23 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   };
 
   const handleRejectSubmit = async (blacklist: boolean) => {
-    if (!selectedGuard || !rejectionReason) {
-      alert("Please provide a reason.");
-      return;
-    }
-    const guardId = String(selectedGuard.id);
-    const companyId = String(currentUser?.company_id || '');
-    const token = (typeof window !== 'undefined') ? (localStorage.getItem('amini_auth_token') || localStorage.getItem('token')) : null;
-    if (!token) {
-      (window as any).showNotification?.('warning', 'Session not found. Please log in again.');
-      return;
-    }
-    try {
-      const logRes = await api.post('/interview-logs', {
-        guard_id: guardId,
-        company_id: companyId,
-        outcome: blacklist ? 'blacklisted' : 'failed',
-        comments: { rejection_reason: rejectionReason },
-        score: null,
-        created_at: new Date().toISOString()
-      });
-      if (logRes.error) {
-        console.warn('Interview log failed:', logRes.error);
-        (window as any).showNotification?.('warning', 'Failed to log action. Please retry.');
-        return;
-      }
-      if (!blacklist) {
-        const updRes = await api.patch(`/guards/${guardId}`, {
-          company_id: null,
-          status: 'marketplace'
-        });
-        if (updRes.error) {
-          console.warn('Guard update failed:', updRes.error);
-          (window as any).showNotification?.('warning', 'Failed to update guard. Please retry.');
-          return;
-        }
-        setLocallyRejectedIds(prev => [...prev, guardId]);
-      }
-      (window as any).showNotification?.('success', blacklist ? 'Guard blacklisted.' : 'Guard released to pool.');
-    } catch (e) {
-      console.error('Reject error', e);
-      (window as any).showNotification?.('warning', 'Network issue. Please try again.');
-    }
-    setSelectedGuard(null);
-    resetForm();
+    if (!selectedGuard) return;
+    if (!rejectionReason.trim()) return notify('error', 'Write the reason first.');
+    setIsProcessing(true);
+    const ok = await onFinalize(selectedGuard.id, blacklist ? 'blacklisted' : 'fail', undefined, rejectionReason.trim());
+    setIsProcessing(false);
+    if (ok) { setSelectedGuard(null); resetForm(); }
   };
-
-  const handleApproveApplicant = async (guardId: string) => {
-    if (!confirm('Are you sure you want to approve this applicant to the marketplace?')) return;
-    try {
-      const res = await api.post(`/guards/${guardId}/approve`, {});
-      if (res.error) throw new Error(res.error);
-      (window as any).showNotification?.('success', 'Applicant approved to marketplace!');
-      setTimeout(() => window.location.reload(), 1500);
-    } catch (e: any) {
-      (window as any).showNotification?.('error', e.message || 'Failed to approve');
-    }
+  const answer = async (path: string, body: object, done: string, updates: Partial<Guard>) => {
+    const g = asking!.guard, r = await api.post(`/guards/${g.id}/${path}`, body);
+    if (r.error) { notify('error', r.error); return false; }
+    notify('success', done); onGuardChanged?.(g.id, updates); return true;
   };
-
-  const handleRequestImprovement = async (guardId: string) => {
-    const reason = prompt('Please enter the reason for requesting improvement:');
-    if (reason === null) return;
-    if (!reason.trim()) {
-      alert("A reason is required to request improvements.");
-      return;
-    }
-    try {
-      const res = await api.post(`/guards/${guardId}/request-improvement`, { reason });
-      if (res.error) throw new Error(res.error);
-      (window as any).showNotification?.('success', 'Requested improvements from applicant!');
-      setTimeout(() => window.location.reload(), 1500);
-    } catch (e: any) {
-      (window as any).showNotification?.('error', e.message || 'Failed to request improvement');
-    }
-  };
+  /** The lists only hold the basics, so load the whole file before showing it. */
+  const openFull = async (g: Guard, then: (full: Guard) => void) => { const r = await api.get<Guard>(`/guards/${g.id}`); if (r.data) then(r.data); else notify('error', r.error || 'The file did not open.'); };
 
   const resetForm = () => {
     setDeploymentSite('');
-    setDeploymentSupervisor('');
     setSalary(300000);
     setStartDate('');
     setEndDate('');
@@ -397,20 +290,16 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
     return `${new Date().getFullYear() - d.getFullYear()} Years`;
   };
 
-  const handleViewDocument = (url: string, title: string) => {
-    // Database contains ONLY filenames. Hardcode the prefix.
-    const fullUrl = `https://api.amini.co.tz/uploads/${url}`;
-    setViewer({ isOpen: true, url: fullUrl, title });
-  };
-
+  const handleViewDocument = (url: string, title: string) => setViewer({ isOpen: true, url, title });
 
   const siteName = (g: Guard) => sites.find(x => x.id === g.current_site_id)?.name || 'Unassigned';
   const companyName = (g: Guard) => companies.find(c => c.id === g.company_id)?.name || 'No company';
   const supervisorName = (g: Guard) => profiles.find(p => p.id === g.assigned_supervisor_id)?.full_name || 'None';
-  const review = (g: Guard, mode: 'view' | 'hire') => { setSelectedGuard(g); setDecisionMode(mode); };
+  const review = (g: Guard, mode: 'view' | 'hire' | 'reject') => openFull(g, full => { setSelectedGuard(full); setDecisionMode(mode); });
   const verifyDocs = async (g: Guard) => {
     const r = await api.patch(`/guards/${g.id}`, { system_verification_status: 'verified' });
-    (window as any).showNotification?.(r.error ? 'error' : 'success', r.error ? `Documents not verified: ${r.error}` : 'Documents verified.');
+    if (!r.error) onGuardChanged?.(g.id, { system_verification_status: 'verified' });
+    notify(r.error ? 'error' : 'success', r.error ? `Documents not verified: ${r.error}` : 'Documents verified.');
   };
   const list = { siteName, companyName, supervisorName };
 
@@ -426,28 +315,28 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
           ...(isPrivileged ? [{ id: 'resubmits' as const, label: 'Edit requests', count: resubmitRequests.length }, { id: 'blacklisted' as const, label: 'Blacklist', count: blacklistedGuards.length }] : []),
         ]} />
 
-        {activeTab === 'marketplace' && <VettingList key="marketplace" tab="marketplace" rows={poolApplicants} {...list} onOpen={setDetailGuard}
+        {activeTab === 'marketplace' && <VettingList key="marketplace" tab="marketplace" rows={poolApplicants} {...list} onOpen={g => openFull(g, setDetailGuard)}
           emptyTitle="No applicants in the marketplace" emptyHint="Applicants appear here once their application is approved."
           actions={readOnly ? undefined : g => <>
-            {g.system_verification_status !== 'verified' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => verifyDocs(g)}>Verify</button>}
+            {isPrivileged && g.system_verification_status !== 'verified' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => verifyDocs(g)}>Verify</button>}
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => review(g, 'view')}>Interview</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => review(g, 'hire')}>Hire</button>
           </>} />}
 
-        {isPrivileged && activeTab === 'submitted' && <VettingList key="submitted" tab="submitted" rows={submittedApplicants} {...list} onOpen={setDetailGuard}
+        {isPrivileged && activeTab === 'submitted' && <VettingList key="submitted" tab="submitted" rows={submittedApplicants} {...list} onOpen={g => openFull(g, setDetailGuard)}
           emptyTitle="No submitted applications"
           actions={readOnly ? undefined : g => <>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => review(g, 'view')}>Review</button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleRequestImprovement(g.id)}>Return</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => handleApproveApplicant(g.id)}>Approve</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking({ kind: 'improve', guard: g })}>Return</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setAsking({ kind: 'approve', guard: g })}>Approve</button>
           </>} />}
 
-        {activeTab === 'interviews' && <VettingList key="interviews" tab="interviews" rows={interviewApplicants} {...list} onOpen={setDetailGuard}
+        {activeTab === 'interviews' && <VettingList key="interviews" tab="interviews" rows={interviewApplicants} {...list} onOpen={g => openFull(g, setDetailGuard)}
           emptyTitle="No interviews in progress" emptyHint="Lock an applicant in the marketplace to start an interview."
           renderCard={guard => (
               <div
                
-                onClick={() => setDetailGuard(guard)}
+                onClick={() => openFull(guard, setDetailGuard)}
                 className="cursor-pointer text-left bg-white p-6 rounded-lg border border-slate-300 shadow-sm flex flex-col md:flex-row gap-5 items-start w-full hover:shadow-xl transition-all focus:outline-none focus:ring-2 focus:ring-primary/50"
               >
                 <span className="w-16 h-16 rounded-2xl border border-slate-100 overflow-hidden shrink-0 shadow-lg">
@@ -478,7 +367,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         </button>
                       )
                     )}
-                    {aiAnalysis && analyzingId !== guard.id && selectedGuard?.id === guard.id && (
+                    {aiAnalysis?.id === guard.id && (
                       <div className="w-full bg-slate-50 p-4 rounded-xl border border-slate-100 mt-2">
                         <div className="flex justify-between items-center mb-2">
                           <span className="text-xs font-semibold text-slate-500">Reliability Score</span>
@@ -494,13 +383,13 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                 </div>
                 <div className="shrink-0 flex flex-col gap-3 w-full md:w-auto">
                   <button
-                    onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('hire'); }}
+                    onClick={(e) => { e.stopPropagation(); review(guard, 'hire'); }}
                     className="px-5 py-2.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg transition-all hover:bg-emerald-500"
                   >
                     Hire & Deploy
                   </button>
                   <button
-                    onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('reject'); }}
+                    onClick={(e) => { e.stopPropagation(); review(guard, 'reject'); }}
                     className="px-5 py-2.5 bg-white border border-slate-200 text-slate-500 font-semibold text-sm rounded-lg hover:bg-red-50 hover:text-red-500 hover:border-red-100 transition-all"
                   >
                     Reject
@@ -509,12 +398,12 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
               </div>
           )} />}
 
-        {activeTab === 'hired' && <VettingList key="hired" tab="hired" rows={hiredGuards} {...list} onOpen={g => { setDetailGuard(g); setViewingForensic(true); }} emptyTitle="No active hires" emptyHint="Guards appear here after you hire them." />}
+        {activeTab === 'hired' && <VettingList key="hired" tab="hired" rows={hiredGuards} {...list} onOpen={g => openFull(g, full => { setDetailGuard(full); setViewingForensic(true); })} emptyTitle="No active hires" emptyHint="Guards appear here after you hire them." />}
 
         {isPrivileged && activeTab === 'blacklisted' && <VettingList key="blacklisted" tab="blacklisted" rows={blacklistedGuards} {...list} onOpen={g => review(g, 'view')} emptyTitle="No blacklisted guards"
           actions={readOnly ? undefined : g => <>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => review(g, 'view')}>Review</button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFinalize(g.id, 'fail', undefined, 'Reinstated by Super Admin')}>Reinstate</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking({ kind: 'reinstate', guard: g })}>Reinstate</button>
           </>} />}
 
         {isPrivileged && activeTab === 'resubmits' && (
@@ -534,7 +423,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
           <div className="fixed inset-0 z-[1190] bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4 md:p-6 animate-in fade-in zoom-in duration-300">
             <div className="bg-slate-50 w-full max-w-5xl rounded-2xl shadow-2xl flex flex-col max-h-[95vh] overflow-hidden border border-white/20">
               {/* Premium Header: Ultra-clean for maximum visibility */}
-              <div className="relative p-6 md:p-6 bg-slate-900 text-white border-b border-white/5">
+              <div className="relative p-6 md:p-6 bg-primary-dark text-white border-b border-white/5">
                 <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                   <div className="flex items-center gap-6">
                     <div className="relative shrink-0">
@@ -593,7 +482,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                     <div className="space-y-4 flex-1">
                       <div className="space-y-1">
                         <p className="text-xs font-medium text-slate-500">Date of Birth</p>
-                        <p className="text-sm font-medium text-slate-900">{detailGuard.dob || '—'} ({safeAge(detailGuard.dob)} yrs)</p>
+                        <p className="text-sm font-medium text-slate-900">{detailGuard.dob || '—'} {detailGuard.dob ? `(${safeAge(detailGuard.dob)})` : ''}</p>
                       </div>
                       <div className="space-y-1">
                         <p className="text-xs font-medium text-slate-500">Gender</p>
@@ -997,16 +886,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                             </div>
                             <div className="space-y-2">
                               <label className="text-sm font-semibold text-slate-700">Supervisor</label>
-                              <select value={deploymentSupervisor} onChange={e => setDeploymentSupervisor(e.target.value)} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-xs outline-none focus:border-primary">
-                                <option value="">-- Select Supervisor --</option>
-                                {(
-                                  (isPrivileged || !selectedGuard?.company_id)
-                                    ? supervisors
-                                    : supervisors.filter(p => String(p.company_id || '') === String(selectedGuard.company_id || ''))
-                                ).map(p => (
-                                  <option key={p.id} value={p.id}>{p.full_name}</option>
-                                ))}
-                              </select>
+                              <p className="h-11 flex items-center font-medium">{!selectedSiteObj ? 'Choose a site first' : siteSupervisorProfile?.full_name || <span className="text-red-700">This site has no supervisor</span>}</p>
                             </div>
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1019,6 +899,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                               <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary" />
                             </div>
                           </div>
+                          <label className="block space-y-2"><span className="text-sm font-semibold text-slate-700">Contract end</span><input type="date" min={startDate || undefined} value={endDate} onChange={e => setEndDate(e.target.value)} className="field" /></label>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div className="space-y-2">
                               <label className="text-sm font-semibold text-slate-700">Interview Date</label>
@@ -1069,7 +950,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
 
                 <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-4">
                   {decisionMode === 'view' ? (
-                    <button onClick={handleLockSubmit} className="w-full py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark transition-all">
+                    <button onClick={handleLockSubmit} disabled={isProcessing} className="w-full py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark transition-all">
                       {isPrivileged ? 'Call for Interview' : 'Confirm Lock'}
                     </button>
                   ) : decisionMode === 'hire' ? (
@@ -1078,8 +959,8 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         <button
                           onClick={handleHireSubmit}
                           disabled={isProcessing}
-                          className="w-full py-2.5 text-white font-semibold text-sm rounded-lg transition-all disabled:opacity-60 disabled:cursor-not-allowed"
-                          style={{ backgroundColor: '#2171B5' }}
+                          className="w-full py-2.5 bg-primary text-white font-semibold text-sm rounded-lg transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                          
                         >
                           {isProcessing ? 'Deploying…' : 'Hire & Deploy'}
                         </button>
@@ -1096,10 +977,10 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                     </>
                   ) : (
                     <>
-                      <button onClick={() => handleRejectSubmit(false)} className="flex-1 py-2.5 bg-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-300 transition-all">
+                      <button onClick={() => handleRejectSubmit(false)} disabled={isProcessing} className="flex-1 py-2.5 bg-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-300 transition-all">
                         Release to Pool
                       </button>
-                      <button onClick={() => handleRejectSubmit(true)} className="flex-1 py-2.5 bg-red-600 text-white font-semibold text-sm rounded-lg hover:bg-red-700 transition-all">
+                      <button onClick={() => handleRejectSubmit(true)} disabled={isProcessing} className="flex-1 py-2.5 bg-red-600 text-white font-semibold text-sm rounded-lg hover:bg-red-700 transition-all">
                         Blacklist Permanently
                       </button>
                     </>
@@ -1110,6 +991,9 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
           )}
       </div>
 
+      {asking?.kind === 'approve' && <ConfirmModal danger={false} title={`Approve ${asking.guard.full_name}?`} body="Every company on AMINI can then see them and call them for an interview." confirmLabel="Approve" onConfirm={() => answer('approve', {}, 'Approved. They are in the marketplace.', { status: 'marketplace', company_id: undefined })} onClose={() => setAsking(null)} />}
+      {asking?.kind === 'improve' && <ReasonModal title={`Return to ${asking.guard.full_name}`} label="What needs to change?" confirmLabel="Return application" onConfirm={reason => answer('request-improvement', { reason }, 'The applicant can now change their application.', { status: 'improvement_required' })} onClose={() => setAsking(null)} />}
+      {asking?.kind === 'reinstate' && <ReasonModal title={`Reinstate ${asking.guard.full_name}`} body="Their score goes back to 100% and any company can hire them." confirmLabel="Reinstate" onConfirm={reason => answer('reinstate', { reason }, 'Guard reinstated.', { status: 'marketplace', company_id: undefined, performance_score: 100 })} onClose={() => setAsking(null)} />}
       <DocumentViewerDialog
         isOpen={viewer.isOpen}
         onClose={() => setViewer(prev => ({ ...prev, isOpen: false }))}
@@ -1127,7 +1011,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
           onTerminate={() => {
             setDetailGuard(null);
             setViewingForensic(false);
-            window.location.reload(); // Simple refresh to update pool/hired counts
+            onGuardChanged?.(detailGuard.id, { status: 'marketplace', company_id: undefined, current_site_id: undefined });
           }}
         />
       )}

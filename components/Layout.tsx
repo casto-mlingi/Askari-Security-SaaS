@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, LogOut, Menu, Search } from 'lucide-react';
+import { Bell, KeyRound, LogOut, Menu, Search } from 'lucide-react';
 import { UserRole, Profile, Guard } from '../types';
 import Sidebar from './Sidebar';
 import MobileNav from './MobileNav';
 import DBStatus from './DBStatus';
 import QuickFind, { FindItem } from './QuickFind';
 import { getNavItems, isActiveGuard, isApplicantUser } from './navigation';
-import { cx } from './ui';
+import { cx, Modal, notify } from './ui';
+import { api } from '../services/api';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -17,13 +18,14 @@ interface LayoutProps {
   companyName?: string;
   currentUser?: Profile | Guard | null;
   unreadAlertsCount?: number;
-  noticesPublicCount?: number;
+  onAlerts?: () => void;
   findItems?: FindItem[];
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, noticesPublicCount, findItems = [] }) => {
+const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, onAlerts, findItems = [] }) => {
   const [drawer, setDrawer] = useState(false);
   const [finding, setFinding] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('amini_nav_collapsed') === '1'; } catch { return false; } });
   const main = useRef<HTMLElement>(null);
   const applicant = isApplicantUser(currentUser);
@@ -51,12 +53,12 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
   return (
     <div className="flex h-dvh bg-background overflow-hidden">
       <div className={cx('hidden lg:block shrink-0 transition-[width] duration-150', collapsed ? 'w-16' : 'w-60')}>
-        <Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} noticesPublicCount={noticesPublicCount} collapsed={collapsed}
+        <Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed(c => { try { localStorage.setItem('amini_nav_collapsed', c ? '0' : '1'); } catch { } return !c; })} />
       </div>
       {drawer && (
         <div className="lg:hidden fixed inset-0 z-[110] flex">
-          <div className="w-72 max-w-[85vw] h-full"><Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} noticesPublicCount={noticesPublicCount} onClose={() => setDrawer(false)} /></div>
+          <div className="w-72 max-w-[85vw] h-full"><Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} onClose={() => setDrawer(false)} /></div>
           <button type="button" aria-label="Close menu" className="grow bg-slate-950/50" onClick={() => setDrawer(false)} />
         </div>
       )}
@@ -70,10 +72,11 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
           </button>}
           {staff && <button type="button" onClick={() => setFinding(true)} className="btn btn-ghost btn-icon md:hidden text-slate-700!" aria-label="Find anything"><Search className="w-5 h-5" /></button>}
           <div className="hidden xl:block"><DBStatus /></div>
-          {staff && <button type="button" onClick={() => setActiveTab('overview')} className="btn btn-ghost btn-icon relative text-slate-700!" aria-label={`Dashboard alerts: ${unreadAlertsCount}`} title="Alerts">
+          {staff && <button type="button" onClick={() => (onAlerts ? onAlerts() : setActiveTab('overview'))} className="btn btn-ghost btn-icon relative text-slate-700!" aria-label={`Waiting for you: ${unreadAlertsCount}`} title="Waiting for you">
             <Bell className="w-5 h-5" />
             {unreadAlertsCount > 0 && <span className="absolute top-0.5 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-error text-white text-xs font-semibold leading-[18px] text-center">{unreadAlertsCount > 99 ? '99+' : unreadAlertsCount}</span>}
           </button>}
+          <button type="button" onClick={() => setChangingPassword(true)} className="btn btn-ghost btn-icon text-slate-700!" aria-label="Change my password" title="Change my password"><KeyRound className="w-5 h-5" /></button>
           <button type="button" onClick={onLogout} className="btn btn-ghost btn-icon text-slate-700!" aria-label="Sign out" title="Sign out"><LogOut className="w-5 h-5" /></button>
         </header>
 
@@ -82,9 +85,29 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
         </main>
         <MobileNav activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser || null} onOpenMenu={() => setDrawer(true)} />
       </div>
+      {changingPassword && <PasswordModal onClose={() => setChangingPassword(false)} />}
       {finding && <QuickFind items={found} onClose={() => setFinding(false)} />}
     </div>
   );
+};
+
+const PasswordModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [v, setV] = useState({ current: '', next: '', again: '' });
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (v.next !== v.again) return notify('error', 'The two new passwords are different.');
+    setBusy(true);
+    const r = await api.post('/auth/change-password', { current_password: v.current, new_password: v.next });
+    setBusy(false);
+    if (r.error) return notify('error', r.error);
+    notify('success', 'Password changed.'); onClose();
+  };
+  return <Modal title="Change my password" onClose={onClose} footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="my-password" className="btn btn-primary" disabled={busy}>Change password</button></>}>
+    <form id="my-password" className="space-y-4" onSubmit={save}>
+      {([['current', 'Current password', 'current-password'], ['next', 'New password, at least 8 characters', 'new-password'], ['again', 'Repeat new password', 'new-password']] as const).map(([k, l, a]) => <label key={k} className="block"><span className="field-label">{l}</span><input type="password" required minLength={k === 'current' ? 1 : 8} autoComplete={a} className="field" value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>)}
+    </form>
+  </Modal>;
 };
 
 export default Layout;

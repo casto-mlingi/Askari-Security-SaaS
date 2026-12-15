@@ -12,6 +12,10 @@ const GRACE = 15; // minutes before someone counts as late
 const TZ = process.env.APP_TIMEZONE || 'Africa/Dar_es_Salaam';
 const NAMES = { day: 'mchana', night: 'usiku', swing: 'jioni' };
 
+/** The moment a local day and time happen, whatever time zone the server itself runs in. */
+const momentOf = (date, time) => { const guess = Date.parse(`${date}T${time}:00Z`), shown = new Date(guess).toLocaleString('sv-SE', { timeZone: TZ }).replace(' ', 'T'); return guess - (Date.parse(`${shown}Z`) - guess); };
+const isOver = (date, type, starts_at) => Date.now() > momentOf(date, starts_at || SHIFT[type].starts_at) + SHIFT[type].hours * 3600000;
+
 /** The whole picture for one day: what each site needs, who is down for it and who has turned up. */
 export async function board(companyId, date, supervisorId = null) {
   const [sites, posts, shifts, seen, free, leave, alerts] = await Promise.all([
@@ -43,7 +47,7 @@ export async function board(companyId, date, supervisorId = null) {
     const shiftsHere = Object.keys(SHIFT).map(type => {
       const post = posts.find(p => p.site_id === s.id && p.shift_type === type), here = people.filter(p => p.site_id === s.id && p.shift === type);
       const working = here.filter(p => !['on_leave', 'absent', 'no_show'].includes(p.state)).length, needed = post?.guards_needed || 0;
-      return { type, needed, starts_at: post?.starts_at || SHIFT[type].starts_at, hours: SHIFT[type].hours, people: here, working, on_post: here.filter(p => p.state === 'on_post').length, gap: Math.max(0, needed - working) };
+      return { type, needed, starts_at: post?.starts_at || SHIFT[type].starts_at, hours: SHIFT[type].hours, people: here, working, on_post: here.filter(p => p.state === 'on_post').length, over: isOver(date, type, post?.starts_at), gap: Math.max(0, needed - working) };
     });
     return { ...s, shifts: shiftsHere, has_posts: shiftsHere.some(x => x.needed) };
   });
@@ -76,10 +80,11 @@ control.put('/sites/:id/posts', allow('super_admin', 'company_admin', 'control_r
 control.post('/control/assign', allow(...DESK), route(async req => {
   const b = req.body || {}, date = day(b.date) || fail(400, 'Choose a date.');
   if (!SHIFT[b.shift_type]) fail(400, 'Choose a shift.');
-  if (date < today()) fail(400, 'That day has passed.');
   const g = await guardFor(req, b.guard_id);
   const s = isUuid(b.site_id) ? await one('SELECT * FROM sites WHERE id = $1', [b.site_id]) : null;
   if (!s || s.company_id !== g.company_id) fail(404, 'Site not found.', 'not_found');
+  const post = await one('SELECT starts_at FROM site_posts WHERE site_id = $1 AND shift_type = $2', [s.id, b.shift_type]);
+  if (isOver(date, b.shift_type, post?.starts_at)) fail(400, 'That shift has already ended.');
   if (g.status !== 'active') fail(400, `${g.full_name} is not an active guard.`);
   const row = await tx(async t => {
     await t.q('SELECT pg_advisory_xact_lock(hashtext($1))', [`${g.id}${date}`]);
@@ -88,7 +93,6 @@ control.post('/control/assign', allow(...DESK), route(async req => {
     if (had) fail(409, `${g.full_name} already has a ${had.shift_type} shift at ${had.site_name || 'another site'} that day.`, 'already_assigned');
     return t.one("INSERT INTO rosters (company_id, site_id, guard_id, shift_date, shift_type, status) VALUES ($1,$2,$3,$4,$5,'scheduled') RETURNING *", [g.company_id, s.id, g.id, date, b.shift_type]);
   });
-  const post = await one('SELECT starts_at FROM site_posts WHERE site_id = $1 AND shift_type = $2', [s.id, b.shift_type]);
   if (b.notify !== false) sms(g.phone, `AMINI: ${g.full_name.split(' ')[0]}, umepangiwa zamu ya ${NAMES[b.shift_type]} tarehe ${date.split('-').reverse().join('/')} saa ${post?.starts_at || SHIFT[b.shift_type].starts_at}, kituo: ${s.name}.`);
   record(req, 'Assigned shift', { entity: 'guard', id: g.id, detail: `${g.full_name}, ${b.shift_type} at ${s.name}, ${date}`, company_id: g.company_id });
   return row;
@@ -142,6 +146,7 @@ control.post('/control/autofill', allow(...DESK), route(async req => {
     for (let i = 0; i < days; i++) {
       const d = shift(start, i);
       for (const p of posts) {
+        if (isOver(d, p.shift_type, p.starts_at)) continue;
         let need = p.guards_needed - existing.filter(r => r.site_id === p.site_id && r.shift_date === d && r.shift_type === p.shift_type && !['on_leave', 'absent'].includes(r.status)).length;
         const pool = guards.filter(g => g.current_site_id === p.site_id && !booked.has(`${g.id}|${d}`) && !leave.some(l => l.guard_id === g.id && d >= l.start_date && d <= l.end_date)
           && !(p.shift_type !== 'night' && plan.get(`${g.id}|${shift(d, -1)}`) === 'night') && !(p.shift_type === 'night' && ['day', 'swing'].includes(plan.get(`${g.id}|${shift(d, 1)}`))))

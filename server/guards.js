@@ -207,6 +207,29 @@ guards.post('/guards', route(async req => {
   return (await withDetails([guard], u))[0];
 }));
 
+/** A list from a spreadsheet. Each row is saved on its own, so one bad row never stops the rest. */
+guards.post('/guards/bulk', allow('super_admin', 'system_hr', 'reg_officer', ...HR), route(async req => {
+  const rows = Array.isArray(req.body?.guards) ? req.body.guards.slice(0, 2000) : [];
+  if (!rows.length) fail(400, 'The list is empty.');
+  const u = req.user, results = [], digits = rows.map(r => String(r?.nida_number || '').replace(/\D/g, '')), emails = rows.map(r => String(r?.email || '').toLowerCase().trim()).filter(Boolean);
+  const known = new Set((await q("SELECT regexp_replace(nida_number, '\\D', '', 'g') AS n FROM guards WHERE regexp_replace(COALESCE(nida_number, ''), '\\D', '', 'g') = ANY($1)", [digits])).map(r => r.n));
+  const taken = new Set((await q('SELECT lower(email) AS e FROM (SELECT email FROM profiles UNION ALL SELECT email FROM users UNION ALL SELECT email FROM guards) a WHERE lower(email) = ANY($1)', [emails])).map(r => r.e));
+  const dossier = JSON.stringify(isPrivileged(u) ? { imported: true } : { imported: true, interview_source: 'company_hr', interview_locked_at: new Date().toISOString() });
+  for (const [i, r] of rows.entries()) {
+    const name = text(r?.full_name, 120), nida = digits[i], email = String(r?.email || '').toLowerCase().trim() || null, line = r?.line ?? i + 1;
+    const problem = !name ? 'No name' : nida.length !== 20 ? 'NIDA must have 20 digits' : known.has(nida) ? 'Already registered' : email && taken.has(email) ? 'This email already has an account' : null;
+    if (problem) { results.push({ line, ok: false, problem }); continue; }
+    try {
+      await q(`INSERT INTO guards (full_name, nida_number, phone, dob, gender, email, status, company_id, performance_score, readiness_score, dossier_data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,100,$9,$10::jsonb)`,
+        [name, nida, text(r.phone, 30), /^\d{4}-\d{2}-\d{2}$/.test(r.dob || '') ? r.dob : null, ['male', 'female'].includes(r.gender) ? r.gender : null, email, isPrivileged(u) ? 'marketplace' : 'interviewing', isPrivileged(u) ? null : u.company_id, r.phone && r.dob ? 25 : 1, dossier]);
+      known.add(nida); if (email) taken.add(email); results.push({ line, ok: true });
+    } catch (e) { results.push({ line, ok: false, problem: e.code === '23505' ? 'Already registered' : 'Some of the details are not valid' }); }
+  }
+  const n = results.filter(r => r.ok).length;
+  if (n) record(req, 'Imported guards', { entity: 'guard', detail: `${n} from a list` });
+  return { results };
+}));
+
 async function submitApplication(req, b) {
   const { g } = await load(req, req.user.id);
   if (!['draft', 'improvement_required'].includes(g.status) && !g.dossier_data?.allow_edit) fail(409, 'Your application is already with HR. Ask for permission to change it.', 'locked');

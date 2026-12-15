@@ -1,86 +1,36 @@
-import React, { useState, useMemo, useEffect, Fragment } from 'react';
-import { Dialog, Transition } from '@headlessui/react';
-import { X, CheckCircle, Trash2 } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Plus } from 'lucide-react';
 import { Guard, IncidentReport, DisciplinaryCode, Site, LeaveRequest, Profile, Company } from '../types';
-// ✅ FIXED: Imported only once, using the correct relative path
 import { suggestDisciplinaryPolicy, generateFormalDisciplinaryRecord } from '../services/ai';
-import { api } from '../services/api';
-import { formatDate, Initial, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { ConfirmModal, formatDate, Initial, Modal, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
+import PickPerson from './ui/PickPerson';
 
 interface DisciplinaryManagerProps {
   guards: Guard[];
   profiles: Profile[];
+  companies: Company[];
   incidents: IncidentReport[];
   disciplinaryCodes: DisciplinaryCode[];
   leaveRequests: LeaveRequest[];
-  sites?: Site[];
+  sites: Site[];
+  userRole: string;
+  companyId?: string;
   onUpdateLeaveStatus: (id: string, status: 'approved' | 'rejected') => void;
-  onViewGuardAudit?: (guard: Guard) => void;
-  onAddPolicy?: (policy: DisciplinaryCode) => void;
-  onDeletePolicy?: (code: string) => void;
-  onUpdatePolicy?: (code: string, updates: Partial<DisciplinaryCode>) => void;
-  onAfterSaveRecord?: (guardId: string, penaltyPoints: number) => void;
+  onViewGuardAudit: (guard: Guard) => void;
+  onAddPolicy: (policy: Partial<DisciplinaryCode>) => Promise<boolean>;
+  onDeletePolicy: (code: string) => Promise<boolean>;
+  onUpdatePolicy: (code: string, updates: Partial<DisciplinaryCode>) => Promise<boolean>;
+  onSaveRecord: (guardId: string, r: { code: string; notes: string; points?: number }) => Promise<boolean>;
 }
 
-const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({
-  guards,
-  profiles,
-  incidents,
-  disciplinaryCodes,
-  leaveRequests,
-  sites = [],
-  onUpdateLeaveStatus,
-  onViewGuardAudit,
-  onAddPolicy,
-  onDeletePolicy,
-  onUpdatePolicy,
-  onAfterSaveRecord
-}) => {
+const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({ guards, profiles, incidents, disciplinaryCodes, leaveRequests, sites, userRole, onUpdateLeaveStatus, onViewGuardAudit, onAddPolicy, onDeletePolicy, onUpdatePolicy, onSaveRecord }) => {
   const [view, setView] = useState<'performance' | 'incidents' | 'leave' | 'policies'>('performance');
 
-  // Policy Generation State
-  const [policyDesc, setPolicyDesc] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [generatedPolicy, setGeneratedPolicy] = useState<DisciplinaryCode | null>(null);
-
-  // Policy Editing State
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editingPolicy, setEditingPolicy] = useState<DisciplinaryCode | null>(null);
-  const [editLabel, setEditLabel] = useState('');
-  const [editPoints, setEditPoints] = useState(0);
-  const [editDescription, setEditDescription] = useState('');
-  const [roughNotes, setRoughNotes] = useState('');
-  const [selectedGuardId, setSelectedGuardId] = useState('');
-  const [formalPreview, setFormalPreview] = useState<{ formal_report: string; incident_code: string; penalty_points: number } | null>(null);
-  const [isSavingRecord, setIsSavingRecord] = useState(false);
-  const [formalReportText, setFormalReportText] = useState('');
-  const [incidentCodeText, setIncidentCodeText] = useState('');
-  const [penaltyPointsValue, setPenaltyPointsValue] = useState<number>(0);
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [guardContext, setGuardContext] = useState<{ company?: Company | null; site?: Site | null; supervisor?: Profile | null }>({});
-
-  useEffect(() => {
-    const loadCompanies = async () => {
-      try {
-        const r = await api.get<Company[]>('/companies');
-        setCompanies(r.data || []);
-      } catch { }
-    };
-    loadCompanies();
-  }, []);
-
-  useEffect(() => {
-    const g = guards.find(x => x.id === selectedGuardId);
-    if (!g) {
-      setGuardContext({});
-      return;
-    }
-    const company = companies.find(c => c.id === g.company_id) || null;
-    const site = sites.find(s => s.id === g.current_site_id || s.id === g.assigned_site_id) || null;
-    const supervisor = profiles.find(p => p.id === (g.assigned_supervisor_id || site?.supervisor_id || '')) || null;
-    setGuardContext({ company, site, supervisor });
-  }, [selectedGuardId, companies, sites, profiles, guards]);
+  const [recording, setRecording] = useState(false);
+  const [policy, setPolicy] = useState<Partial<DisciplinaryCode> & { isNew?: boolean } | null>(null);
+  const [removing, setRemoving] = useState<DisciplinaryCode | null>(null);
+  const isPrivileged = ['super_admin', 'system_hr'].includes(userRole);
 
   const deployedGuards = useMemo(() => guards.filter(g =>
     String((g as any)?.status || '').toLowerCase() === 'active'
@@ -148,56 +98,27 @@ const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({
     { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: r => r.status === 'pending' && <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" onClick={() => onUpdateLeaveStatus(r.id, 'rejected')}>Reject</button><button type="button" className="btn btn-primary btn-sm" onClick={() => onUpdateLeaveStatus(r.id, 'approved')}>Approve</button></div> },
   ];
 
-  const handleGeneratePolicy = async () => {
-    if (!policyDesc) return;
-    setIsGenerating(true);
-    try {
-      const result = await suggestDisciplinaryPolicy(policyDesc);
-      if (result) {
-        setGeneratedPolicy(result);
-      }
-    } catch {
-      // Ignore
-    }
-    setIsGenerating(false);
-  };
-
-  const pendingCodes = useMemo(() => disciplinaryCodes.filter(c => c.is_ai_generated && !c.is_approved), [disciplinaryCodes]);
-  const activeCodes = useMemo(() => disciplinaryCodes.filter(c => !c.is_ai_generated || c.is_approved), [disciplinaryCodes]);
-  const confirmPolicy = () => {
-    if (generatedPolicy && onAddPolicy) {
-      onAddPolicy(generatedPolicy);
-      setGeneratedPolicy(null);
-      setPolicyDesc('');
-    }
-  };
-
-  const openEditModal = (policy: DisciplinaryCode) => {
-    setEditingPolicy(policy);
-    setEditLabel(policy.label);
-    setEditPoints(policy.points);
-    setEditDescription(policy.description || '');
-    setIsEditModalOpen(true);
-  };
-
-  const handleSaveEdit = () => {
-    if (editingPolicy && onUpdatePolicy) {
-      onUpdatePolicy(editingPolicy.code, {
-        label: editLabel,
-        points: editPoints,
-        description: editDescription,
-      });
-      setIsEditModalOpen(false);
-      setEditingPolicy(null);
-    }
-  };
+  const codes = useDataFilter<DisciplinaryCode>(disciplinaryCodes, {
+    id: 'policies', search: c => `${c.code} ${c.label} ${c.description || ''}`,
+    facets: [{ key: 'owner', label: 'Made by', get: c => (c.company_id ? 'own' : 'standard'), format: v => (v === 'own' ? 'Your company' : 'AMINI standard') }, { key: 'state', label: 'State', get: c => (c.is_ai_generated && !c.is_approved ? 'draft' : 'on'), format: v => (v === 'draft' ? 'Waiting for approval' : 'In use') }],
+    sorts: [{ key: 'label', label: 'Name', get: c => c.label }, { key: 'points', label: 'Points', get: c => c.points, desc: true }],
+  });
+  const codeColumns: Column<DisciplinaryCode>[] = [
+    { key: 'label', header: 'Policy', sort: 'label', mobile: 'title', cell: c => <div className="max-w-xl"><p className="font-semibold">{c.label}</p>{c.description && <p className="text-sm text-slate-600">{c.description}</p>}</div> },
+    { key: 'code', header: 'Code', cell: c => c.code },
+    { key: 'points', header: 'Points lost', sort: 'points', align: 'right', cell: c => <span className="font-semibold">{c.points}</span> },
+    { key: 'owner', header: 'Made by', cell: c => (c.company_id ? 'Your company' : 'AMINI standard') },
+    { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: c => (isPrivileged || c.company_id) && <div className="flex @min-[54rem]:justify-end gap-2">
+      {c.is_ai_generated && !c.is_approved && <button type="button" className="btn btn-primary btn-sm" onClick={() => onUpdatePolicy(c.code, { is_approved: true })}>Approve</button>}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPolicy(c)}>Edit</button><button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setRemoving(c)}>Delete</button></div> },
+  ];
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Disciplinary" description="Scores, incident records, leave and the points policy." />
+      <PageHeader title="Disciplinary" description="Scores, incident records, leave and the points policy."><button type="button" className="btn btn-primary" onClick={() => setRecording(true)}><Plus className="w-4 h-4" />Record incident</button></PageHeader>
       <Tabs label="Disciplinary section" value={view} onChange={setView} items={[
         { id: 'performance', label: 'Performance', count: deployedGuards.length }, { id: 'incidents', label: 'Incidents', count: incidents.length },
-        { id: 'leave', label: 'Leave requests', count: leaveRequests.length }, { id: 'policies', label: 'Policies', count: activeCodes.length },
+        { id: 'leave', label: 'Leave requests', count: leaveRequests.length }, { id: 'policies', label: 'Policies', count: disciplinaryCodes.length },
       ]} />
 
       {view === 'performance' && <>
@@ -205,337 +126,60 @@ const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({
         <DataTable f={perf} columns={perfColumns} rowKey={g => g.id} noun="guards" emptyTitle="No active guards" emptyHint="Scores appear once guards are deployed." />
       </>}
 
-      {view === 'incidents' && (
-        <div className="space-y-5">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 className="text-lg font-semibold text-slate-900 tracking-tight mb-4">Record an incident</h3>
-            {selectedGuardId && (
-              <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-semibold text-slate-600">
-                <div>Company: <span className="text-slate-900">{guardContext.company?.name || '—'}</span></div>
-                <div>Site: <span className="text-slate-900">{guardContext.site?.name || '—'}</span></div>
-                <div>Supervisor: <span className="text-slate-900">{guardContext.supervisor?.full_name || '—'}</span></div>
-              </div>
-            )}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <select value={selectedGuardId} onChange={e => setSelectedGuardId(e.target.value)} className="h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-xs">
-                <option value="">Select Guard</option>
-                {guards.map(g => (
-                  <option key={g.id} value={g.id}>{g.full_name}</option>
-                ))}
-              </select>
-              <button
-                onClick={async () => {
-                  if (!roughNotes || !selectedGuardId) return;
-                  const result = await generateFormalDisciplinaryRecord(roughNotes, disciplinaryCodes);
-                  const data = (result && (result.formal_report || result.incident_code)) ? result : (result?.data || {});
-                  const fr = String(data.formal_report || '');
-                  const ic = String(data.incident_code || '');
-                  const pts = typeof data.penalty_points === 'number' ? data.penalty_points : Number(data.penalty_points || 0);
-                  setFormalReportText(fr);
-                  setIncidentCodeText(ic);
-                  setPenaltyPointsValue(pts);
-                  setFormalPreview({ formal_report: fr, incident_code: ic, penalty_points: pts });
-                }}
-                className="h-12 px-6 bg-slate-900 text-white rounded-xl text-xs font-semibold"
-              >
-                Generate with AI
-              </button>
-              <button
-                onClick={async () => {
-                  if (!formalPreview || !selectedGuardId) return;
-                  setIsSavingRecord(true);
-                  let companyId = 'f2ffa67e-c5fc-4cb5-a81f-7cb0074eff4b';
-                  try {
-                    const parsed = JSON.parse(localStorage.getItem('amini_user') || 'null');
-                    companyId = parsed?.company_id || companyId;
-                  } catch { }
-                  const payload = {
-                    guard_id: selectedGuardId,
-                    company_id: companyId,
-                    formal_report: formalReportText,
-                    penalty_points: penaltyPointsValue <= 0 ? penaltyPointsValue : -Math.abs(penaltyPointsValue),
-                    incident_code: incidentCodeText,
-                    rough_notes: roughNotes
-                  };
-                  await api.post('/disciplinary/records', payload);
-                  try {
-                    const pts = Math.abs(penaltyPointsValue <= 0 ? penaltyPointsValue : -Math.abs(penaltyPointsValue));
-                    onAfterSaveRecord?.(selectedGuardId, pts);
-                  } catch { }
-                  setIsSavingRecord(false);
-                  setFormalPreview(null);
-                  setRoughNotes('');
-                  setSelectedGuardId('');
-                  setFormalReportText('');
-                  setIncidentCodeText('');
-                  setPenaltyPointsValue(0);
-                }}
-                disabled={isSavingRecord}
-                className="h-11 px-6 bg-emerald-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
-              >
-                {isSavingRecord ? 'Saving...' : 'Save to Record'}
-              </button>
-            </div>
-            <textarea
-              value={roughNotes}
-              onChange={e => setRoughNotes(e.target.value)}
-              placeholder="Enter Rough Field Notes..."
-              className="w-full h-28 mt-4 px-4 py-3 bg-white border border-slate-200 rounded-xl font-medium"
-            />
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
-              <textarea
-                value={formalReportText}
-                onChange={e => setFormalReportText(e.target.value)}
-                placeholder="Formal Report (AI will fill this)"
-                className="md:col-span-2 w-full h-28 px-4 py-3 bg-white border border-slate-200 rounded-xl font-medium"
-              />
-              <div className="space-y-3">
-                <input
-                  type="text"
-                  value={incidentCodeText}
-                  onChange={e => setIncidentCodeText(e.target.value)}
-                  placeholder="Incident Code (e.g., S.1)"
-                  className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl font-medium text-xs"
-                />
-                <input
-                  type="number"
-                  value={penaltyPointsValue}
-                  onChange={e => setPenaltyPointsValue(Number(e.target.value || 0))}
-                  placeholder="Penalty Points (negative)"
-                  className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl font-medium text-xs"
-                />
-              </div>
-            </div>
-            {formalPreview && (
-              <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                <p className="text-xs font-medium text-slate-500">Formal Report</p>
-                <pre className="text-xs whitespace-pre-wrap text-slate-800">{formalPreview.formal_report}</pre>
-                <div className="mt-2 flex items-center gap-3">
-                  <span className="px-2 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">{formalPreview.incident_code}</span>
-                  <span className="px-2 py-1 rounded bg-red-50 text-red-700 border border-red-200 text-xs font-semibold">-{formalPreview.penalty_points} PTS</span>
-                </div>
-              </div>
-            )}
-          </div>
+      {view === 'incidents' && <>
           <FilterBar f={inc} placeholder="Search guard, type or report" onExport={() => exportCsv('incidents', ['Guard', 'Site', 'Type', 'Severity', 'Points', 'Date', 'Report'], inc.filtered.map(i => [guardById.get(i.guard_id)?.full_name, siteName(guardById.get(i.guard_id)), codeLabel(i.code), statusLabel(i.severity), pointsOf(i), formatDate(i.created_at), i.notes]))} />
           <DataTable f={inc} columns={incColumns} rowKey={i => i.id} noun="incidents" emptyTitle="No incidents recorded" />
-        </div>
-      )}
+      </>}
 
       {view === 'leave' && <>
         <FilterBar f={leave} placeholder="Search guard or reason" />
         <DataTable f={leave} columns={leaveColumns} rowKey={r => r.id} noun="requests" emptyTitle="No leave requests" emptyHint="Requests from guards appear here for you to approve or reject." />
       </>}
 
-      {view === 'policies' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="space-y-5">
-            <div className="bg-slate-900 rounded-2xl p-6 text-white shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-primary/20 rounded-full -mr-20 -mt-20 blur-3xl"></div>
-              <h3 className="text-xl font-semibold mb-6 relative z-10">Draft a policy with AI</h3>
-              <div className="space-y-4 relative z-10">
-                <textarea
-                  value={policyDesc}
-                  onChange={e => setPolicyDesc(e.target.value)}
-                  placeholder="Describe the misconduct to generate a policy code (e.g. 'Sleeping during night shift')..."
-                  className="w-full h-32 p-4 bg-white/10 border border-white/10 rounded-lg text-sm font-medium outline-none focus:bg-white/20 transition-all placeholder:text-white/30"
-                />
-                <button
-                  onClick={handleGeneratePolicy}
-                  disabled={isGenerating || !policyDesc}
-                  className="w-full py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-light transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {isGenerating ? 'Drafting' : 'Draft policy'}
-                </button>
-              </div>
-            </div>
+      {view === 'policies' && <>
+        <FilterBar f={codes} placeholder="Search policy or code"><button type="button" className="btn btn-secondary" onClick={() => setPolicy({ isNew: true, points: 10 })}><Plus className="w-4 h-4" />Add policy</button></FilterBar>
+        <DataTable f={codes} columns={codeColumns} rowKey={c => c.code} noun="policies" emptyTitle="No policies yet" />
+      </>}
 
-            {generatedPolicy && (
-              <div className="bg-white p-6 rounded-2xl border border-primary/20 shadow-xl animate-in slide-in-from-top-4">
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500 mb-1">Generated Code</p>
-                    <h4 className="text-xl font-semibold text-slate-900 tracking-tight">{generatedPolicy.code}</h4>
-                  </div>
-                  <span className="text-xl font-semibold text-red-600 tabular-nums">-{generatedPolicy.points} PTS</span>
-                </div>
-                <p className="text-sm font-medium text-slate-600 mb-2">{generatedPolicy.label}</p>
-                <p className="text-xs text-slate-500 mb-6">{generatedPolicy.description}</p>
-                <div className="flex gap-3">
-                  <button onClick={() => setGeneratedPolicy(null)} className="flex-1 py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200">Discard</button>
-                  <button onClick={confirmPolicy} className="flex-1 py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark">Activate Policy</button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-5 w-full">
-            {pendingCodes.length > 0 && (
-              <div className="bg-white rounded-2xl border border-primary/20 shadow-xl overflow-hidden animate-in slide-in-from-bottom-4">
-                <div className="p-6 border-b border-primary/10 bg-primary/5">
-                  <h3 className="text-lg font-semibold text-primary flex items-center gap-3">
-                    <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                    Pending AI Approvals
-                  </h3>
-                </div>
-                <div className="divide-y divide-primary/5 max-h-[400px] overflow-y-auto custom-scrollbar">
-                  {pendingCodes.map(code => (
-                    <div key={code.code} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 group hover:bg-primary/5 transition-colors">
-                      <div className="flex-grow">
-                        <div className="flex items-center gap-3">
-                          <span className="font-semibold text-slate-900 tracking-tight">{code.code}</span>
-                          <span className="text-sm font-semibold text-white bg-red-600 px-2 py-0.5 rounded cursor-pointer hover:bg-red-700 transition-colors shadow-sm" onClick={() => openEditModal(code)}>
-                            -{code.points} PTS
-                          </span>
-                        </div>
-                        <p className="text-xs font-medium text-slate-500 mt-1">{code.label}</p>
-                        {code.description && <p className="text-xs text-slate-500 mt-0.5 max-w-sm">{code.description}</p>}
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {onUpdatePolicy && (
-                          <button onClick={() => onUpdatePolicy(code.code, { is_approved: true })} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-all flex items-center gap-2">
-                            <CheckCircle className="w-3.5 h-3.5" /> Approve
-                          </button>
-                        )}
-                        {onDeletePolicy && (
-                          <button onClick={() => onDeletePolicy(code.code)} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition-all flex items-center gap-2">
-                            <Trash2 className="w-3.5 h-3.5" /> Reject
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex-grow">
-              <div className="p-6 border-b border-slate-100">
-                <h3 className="text-lg font-semibold text-slate-900">Active Disciplinary Codes</h3>
-              </div>
-              <div className="divide-y divide-slate-50 max-h-[500px] overflow-y-auto custom-scrollbar">
-                {activeCodes.map(code => (
-                  <div key={code.code} className="p-6 flex items-center justify-between group hover:bg-slate-50 transition-colors">
-                    <div className="flex-grow">
-                      <div className="flex items-center gap-3">
-                        <span className="font-semibold text-slate-900 tracking-tight">{code.code}</span>
-                        <span className="text-sm font-semibold text-white bg-red-600 px-2 py-0.5 rounded cursor-pointer hover:bg-red-700 transition-colors shadow-sm" onClick={() => openEditModal(code)}>
-                          -{code.points} Pts
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium text-slate-500 mt-1">{code.label}</p>
-                      {code.description && <p className="text-xs text-slate-500 mt-0.5 max-w-sm">{code.description}</p>}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {onUpdatePolicy && (
-                        <button onClick={() => openEditModal(code)} className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-primary transition-colors">
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.5L15.232 5.232z" /></svg>
-                        </button>
-                      )}
-                      {onDeletePolicy && (
-                        <button onClick={() => onDeletePolicy(code.code)} className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-red-500 transition-colors">
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Policy Modal (Full-Screen Headless UI Dialog) */}
-      <Transition appear show={isEditModalOpen && !!editingPolicy} as={Fragment}>
-        <Dialog as="div" className="relative z-[9999] font-sans" onClose={() => setIsEditModalOpen(false)}>
-          <Transition.Child
-            as={Fragment}
-            enter="ease-out duration-300"
-            enterFrom="opacity-0"
-            enterTo="opacity-100"
-            leave="ease-in duration-200"
-            leaveFrom="opacity-100"
-            leaveTo="opacity-0"
-          >
-            <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm" aria-hidden="true" />
-          </Transition.Child>
-
-          <div className="fixed inset-0 overflow-y-auto">
-            <div className="flex min-h-full items-center justify-center p-4 text-center sm:p-6">
-              <Transition.Child
-                as={Fragment}
-                enter="ease-out duration-300"
-                enterFrom="opacity-0 scale-95"
-                enterTo="opacity-100 scale-100"
-                leave="ease-in duration-200"
-                leaveFrom="opacity-100 scale-100"
-                leaveTo="opacity-0 scale-95"
-              >
-                <Dialog.Panel className="w-full max-w-2xl transform overflow-hidden rounded-2xl bg-white text-left align-middle shadow-2xl transition-all">
-
-                  {/* Header */}
-                  <div className="bg-ink p-6 text-white relative">
-                    <button
-                      onClick={() => setIsEditModalOpen(false)}
-                      className="absolute top-6 right-6 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors focus:outline-none"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                    <Dialog.Title as="h3" className="text-2xl font-semibold">
-                      Edit policy
-                    </Dialog.Title>
-                  </div>
-
-                  {/* Body */}
-                  <form onSubmit={(e) => { e.preventDefault(); handleSaveEdit(); }} className="p-6 space-y-5">
-                    <div className="p-6 bg-slate-100 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-200">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-500 mb-1">System Code</p>
-                        <p className="text-xl font-semibold text-slate-900 tracking-tight">{editingPolicy?.code}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xs font-semibold text-slate-500 mb-1">Origin</p>
-                        <span className={`px-2 py-1 rounded text-xs font-semibold ${editingPolicy?.is_ai_generated ? 'bg-primary text-white' : 'bg-slate-800 text-white'}`}>
-                          {editingPolicy?.is_ai_generated ? 'AI Generated' : 'System Default'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-sm font-semibold text-slate-700">Policy Label</label>
-                      <input value={editLabel} onChange={e => setEditLabel(e.target.value)} required className="w-full h-11 px-3.5 bg-white border border-slate-300 shadow-sm rounded-lg font-medium outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-slate-900" />
-                    </div>
-
-                    <div className="space-y-2 relative">
-                      <label className="text-sm font-semibold text-primary flex items-center gap-2">
-                        Points deducted
-                      </label>
-                      <input type="number" value={editPoints} onChange={e => setEditPoints(Number(e.target.value))} required min="0" max="100" className="w-full h-11 px-3.5 bg-white border border-red-200 shadow-sm rounded-lg font-semibold text-2xl text-red-600 outline-none focus:border-red-500 focus:ring-4 focus:ring-red-100 transition-all tabular-nums" />
-                      <div className="absolute right-6 top-[3.2rem] text-sm font-semibold text-slate-400">PTS</div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-sm font-semibold text-slate-700">Formal Description</label>
-                      <textarea value={editDescription} onChange={e => setEditDescription(e.target.value)} rows={3} className="w-full p-6 bg-white border border-slate-300 shadow-sm rounded-lg font-medium outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-slate-600 resize-none leading-relaxed" />
-                    </div>
-
-                    <div className="flex gap-4 pt-4 border-t border-slate-100">
-                      <button type="button" onClick={() => setIsEditModalOpen(false)} className="flex-1 py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200 transition-all">Cancel</button>
-                      <button type="submit" className="flex-1 py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark hover:shadow-primary/20 hover:-translate-y-0.5 transition-all">
-                        Save changes
-                      </button>
-                    </div>
-                  </form>
-
-                </Dialog.Panel>
-              </Transition.Child>
-            </div>
-          </div>
-        </Dialog>
-      </Transition>
+      {recording && <RecordModal guards={deployedGuards} codes={disciplinaryCodes} siteName={siteName} onSave={onSaveRecord} onClose={() => setRecording(false)} />}
+      {policy && <PolicyModal policy={policy} onSave={p => (policy.isNew ? onAddPolicy(p) : onUpdatePolicy(policy.code!, p))} onClose={() => setPolicy(null)} />}
+      {removing && <ConfirmModal title={`Delete “${removing.label}”?`} body="Incidents already recorded with it keep their points." confirmLabel="Delete policy" onConfirm={() => onDeletePolicy(removing.code)} onClose={() => setRemoving(null)} />}
     </div>
   );
+};
+
+const RecordModal: React.FC<{ guards: Guard[]; codes: DisciplinaryCode[]; siteName: (g?: Guard) => string; onSave: DisciplinaryManagerProps['onSaveRecord']; onClose: () => void }> = ({ guards, codes, siteName, onSave, onClose }) => {
+  const [v, setV] = useState({ guardId: '', code: '', points: '', notes: '' });
+  const [busy, setBusy] = useState('');
+  const guard = guards.find(g => g.id === v.guardId);
+  const points = v.points === '' ? codes.find(c => c.code === v.code)?.points ?? 0 : Number(v.points);
+  const write = async () => {
+    setBusy('ai');
+    try { const r = await generateFormalDisciplinaryRecord(v.notes, codes); setV(x => ({ ...x, notes: String(r.formal_report || x.notes), code: codes.some(c => c.code === r.incident_code) ? r.incident_code : x.code })); } catch (e: any) { notify('error', e.message); }
+    setBusy('');
+  };
+  const save = async (e: React.FormEvent) => { e.preventDefault(); setBusy('save'); const ok = await onSave(v.guardId, { code: v.code, notes: v.notes, points }); setBusy(''); if (ok) onClose(); };
+  return <Modal title="Record incident" size="md" onClose={onClose} footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="record" className="btn btn-primary" disabled={!!busy || !v.guardId}>{busy === 'save' ? 'Saving' : 'Save incident'}</button></>}>
+    <form id="record" onSubmit={save} className="space-y-4">
+      <PickPerson options={guards.map(g => ({ id: g.id, label: g.full_name, detail: `${siteName(g)}, score ${Math.round(Number(g.performance_score || 0))}%` }))} value={v.guardId} onPick={guardId => setV({ ...v, guardId })} placeholder="Search guard" max={8} />
+      <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-3"><label><span className="field-label">Type</span><select required className="field" value={v.code} onChange={e => setV({ ...v, code: e.target.value, points: '' })}><option value="">Choose a type</option>{codes.filter(c => !c.is_ai_generated || c.is_approved).map(c => <option key={c.code} value={c.code}>{c.label}</option>)}</select></label><label><span className="field-label">Points lost</span><input type="number" min={0} max={100} className="field" value={v.points === '' ? points : v.points} onChange={e => setV({ ...v, points: e.target.value })} /></label></div>
+      <label className="block"><span className="field-label">What happened?</span><textarea required rows={5} className="field" value={v.notes} onChange={e => setV({ ...v, notes: e.target.value })} /></label>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={!v.notes || !!busy} onClick={write}>{busy === 'ai' ? 'Writing' : 'Write it formally with AI'}</button>
+      {guard && <p className="text-slate-700">{guard.full_name}'s score goes from {Math.round(Number(guard.performance_score || 0))}% to {Math.max(0, Math.round(Number(guard.performance_score || 0)) - points)}%.{Number(guard.performance_score || 0) - points <= 5 && <strong className="text-red-700"> At 5% or less the guard is blacklisted automatically.</strong>}</p>}
+    </form></Modal>;
+};
+
+const PolicyModal: React.FC<{ policy: Partial<DisciplinaryCode> & { isNew?: boolean }; onSave: (p: Partial<DisciplinaryCode>) => Promise<boolean>; onClose: () => void }> = ({ policy, onSave, onClose }) => {
+  const [v, setV] = useState({ code: policy.code || '', label: policy.label || '', description: policy.description || '', points: String(policy.points ?? 10) });
+  const [busy, setBusy] = useState('');
+  const draft = async () => { setBusy('ai'); try { const r = await suggestDisciplinaryPolicy(v.label); setV({ code: String(r.code || v.code), label: String(r.label || v.label), description: String(r.description || ''), points: String(Math.abs(Number(r.points) || 10)) }); } catch (e: any) { notify('error', e.message); } setBusy(''); };
+  return <Modal title={policy.isNew ? 'Add policy' : 'Edit policy'} onClose={onClose} footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="policy" className="btn btn-primary" disabled={!!busy}>{policy.isNew ? 'Add policy' : 'Save policy'}</button></>}>
+    <form id="policy" className="space-y-4" onSubmit={async e => { e.preventDefault(); setBusy('save'); const ok = await onSave({ ...(policy.isNew ? { code: v.code } : {}), label: v.label, description: v.description, points: Number(v.points) }); setBusy(''); if (ok) onClose(); }}>
+      <label className="block"><span className="field-label">What is not allowed?</span><input required className="field" placeholder="Sleeping on night duty" value={v.label} onChange={e => setV({ ...v, label: e.target.value })} /></label>
+      {policy.isNew && <button type="button" className="btn btn-secondary btn-sm" disabled={!v.label || !!busy} onClick={draft}>{busy === 'ai' ? 'Drafting' : 'Draft the rest with AI'}</button>}
+      <div className="grid grid-cols-2 gap-3">{policy.isNew && <label><span className="field-label">Short code</span><input required maxLength={40} className="field" placeholder="SLEEP" value={v.code} onChange={e => setV({ ...v, code: e.target.value.toUpperCase().replace(/[^A-Z0-9._-]/g, '') })} /></label>}<label><span className="field-label">Points lost</span><input required type="number" min={0} max={100} className="field" value={v.points} onChange={e => setV({ ...v, points: e.target.value })} /></label></div>
+      <label className="block"><span className="field-label">Description</span><textarea rows={3} className="field" value={v.description} onChange={e => setV({ ...v, description: e.target.value })} /></label>
+    </form></Modal>;
 };
 
 export default DisciplinaryManager;

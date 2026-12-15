@@ -15,11 +15,14 @@ interface MobileNavProps {
 /** The pages each role needs most in the field, one thumb-tap away. Everything else is under "More". */
 const FIRST: Record<string, string[]> = {
   super_admin: ['overview', 'companies', 'registry', 'vetting'],
-  company_admin: ['overview', 'operations', 'registry', 'sites'],
+  company_admin: ['overview', 'control', 'registry', 'sites'],
   hr_officer: ['overview', 'vetting', 'registry', 'disciplinary'],
-  supervisor: ['overview', 'operations', 'roster', 'tactical-monitor'],
+  supervisor: ['control', 'operations', 'roster', 'overview'],
+  control_room: ['control', 'roster', 'operations', 'notices'],
+  system_hr: ['wait-approval', 'vetting', 'overview', 'notices'],
+  procurement: ['procurement', 'stock-in', 'overview', 'notices'],
 };
-const SHORT: Record<string, string> = { 'tactical-monitor': 'Monitor', 'interview-report': 'Report', 'wait-approval': 'Approval' };
+const SHORT: Record<string, string> = { 'tactical-monitor': 'Monitor', 'interview-report': 'Report', 'wait-approval': 'Approval', control: 'Control', 'application-status': 'Status', 'profile-update': 'Form' };
 
 const MobileNav: React.FC<MobileNavProps> = ({ activeTab, setActiveTab, userRole, currentUser, onOpenMenu }) => {
   const all = getNavItems(userRole, currentUser);

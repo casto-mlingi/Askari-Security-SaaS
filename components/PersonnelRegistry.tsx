@@ -3,10 +3,9 @@ import React, { useState, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { Profile, Company, UserRole, Guard, Site, SecurityTraining } from '../types';
 import { api } from '../services/api';
-import { Badge, ConfirmModal, formatDate, humanize, Initial, Modal, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { Badge, ConfirmModal, formatDate, humanize, Initial, Modal, notify, PageHeader, ReasonModal, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
-const notify = (type: string, message: string) => (window as any).showNotification?.(type, message);
 const TRAINING: Array<[SecurityTraining, string]> = [['k9_handler', 'K-9 handler'], ['fire_safety', 'Fire safety']];
 
 interface PersonnelRegistryProps {
@@ -21,6 +20,7 @@ interface PersonnelRegistryProps {
   onOpenIntakeEditor?: (guard: Guard) => void;
   /** Called after the server accepts a change. null means the guard was deleted. */
   onGuardChanged?: (guardId: string, updates: Partial<Guard> | null) => void;
+  onBlacklist: (guardId: string, reason: string) => Promise<boolean>;
 }
 
 const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
@@ -33,13 +33,17 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   onViewGuardAudit,
   currentUser,
   onOpenIntakeEditor,
-  onGuardChanged
+  onGuardChanged,
+  onBlacklist
 }) => {
   const [view, setView] = useState<'staff' | 'guards'>('staff');
   const [confirming, setConfirming] = useState<{ title: string; body: string; label: string; run: () => void } | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [resetTarget, setResetTarget] = useState<Profile | null>(null);
+  const [resetTarget, setResetTarget] = useState<{ id: string; full_name: string; email?: string; guard?: boolean } | null>(null);
+  const [editing, setEditing] = useState<Profile | null>(null);
+  const [blacklisting, setBlacklisting] = useState<Guard | null>(null);
+  const [newPhone, setNewPhone] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
 
@@ -58,67 +62,31 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   const staff = useMemo(() => profiles.filter(p => isSuperAdmin || !currentCompanyId || p.company_id === currentCompanyId), [profiles, isSuperAdmin, currentCompanyId]);
   const companyGuards = useMemo(() => guards.filter(g => isSuperAdmin || !currentCompanyId || g.company_id === currentCompanyId), [guards, isSuperAdmin, currentCompanyId]);
 
+  const isCompanyAdmin = currentUser.role === UserRole.COMPANY_ADMIN;
   const availableRoles = useMemo(() => {
-    if (isSuperAdmin) {
-       // Super Admins can create Company Admins or other staff types
-       return [UserRole.COMPANY_ADMIN, UserRole.HR_OFFICER, UserRole.PROCUREMENT, UserRole.SUPERVISOR, UserRole.REG_OFFICER];
-    }
-    // Tenant Admins can only provision operational roles for their own company
-    return [UserRole.SUPERVISOR, UserRole.PROCUREMENT, UserRole.HR_OFFICER, UserRole.REG_OFFICER];
-  }, [isSuperAdmin]);
+    const field = [UserRole.SUPERVISOR, UserRole.CONTROL_ROOM, UserRole.PROCUREMENT, UserRole.REG_OFFICER];
+    return isSuperAdmin ? [UserRole.COMPANY_ADMIN, UserRole.HR_OFFICER, ...field, UserRole.SYSTEM_HR] : isCompanyAdmin ? [...field, UserRole.HR_OFFICER] : field;
+  }, [isSuperAdmin, isCompanyAdmin]);
+  const mayManage = (p: Profile) => p.id !== currentUser.id && availableRoles.includes(p.role);
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName || !newEmail || !newPassword) {
-        
-        return;
-    }
-    
-    // Determine the target company for the new staff member
-    // If Super Admin, use the selected company from dropdown.
-    // If Tenant Admin, use their own company ID.
-    const targetCompanyId = isSuperAdmin ? selectedCompanyForStaff : currentCompanyId;
-
-    if (!targetCompanyId && !isSuperAdmin) {
-        console.error('❌ Function Aborted: Missing User/Client', { targetCompanyId, isSuperAdmin });
-        return;
-    }
-    
-    if (isSuperAdmin && !targetCompanyId) {
-        console.error('❌ Function Aborted: Missing User/Client', { targetCompanyId, isSuperAdmin });
-        return;
-    }
-
     setIsSyncing(true);
-    try {
-        const { api } = await import('../services/api');
-        const result = await api.post('/profiles', {
-          full_name: newName,
-          email: newEmail,
-          role: newRole,
-          company_id: targetCompanyId || undefined,
-          password: newPassword
-        });
-        if (result.error || !result.data) {
-          throw new Error(result.error || 'Failed to create user');
-        }
-        onAddStaff(result.data as Profile);
-        notify('success', 'Staff member added.');
-    } catch (err: any) {
-        notify('error', `Staff member not added: ${err?.message || 'unknown error'}`);
-        setIsSyncing(false);
-        return;
-    }
-
+    const r = await api.post<Profile>('/profiles', { full_name: newName, email: newEmail, phone: newPhone || undefined, role: newRole, password: newPassword, company_id: isSuperAdmin && newRole !== UserRole.SYSTEM_HR ? selectedCompanyForStaff : undefined });
     setIsSyncing(false);
+    if (!r.data) return notify('error', r.error || 'The staff member was not added.');
+    onAddStaff(r.data);
+    notify('success', `${r.data.full_name} can now sign in.`);
     setIsAddModalOpen(false);
-    
-    // Reset form
-    setNewName(''); 
-    setNewEmail(''); 
-    setNewPassword(''); 
-    setNewRole(UserRole.SUPERVISOR); 
-    setSelectedCompanyForStaff('');
+    setNewName(''); setNewEmail(''); setNewPhone(''); setNewPassword(''); setNewRole(UserRole.SUPERVISOR); setSelectedCompanyForStaff('');
+  };
+  const saveStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSyncing(true);
+    const r = await api.patch<Profile>(`/profiles/${editing!.id}`, { full_name: newName, phone: newPhone, role: newRole });
+    setIsSyncing(false);
+    if (!r.data) return notify('error', r.error || 'Not saved.');
+    onUpdateStaff(r.data.id, r.data); setEditing(null); notify('success', 'Saved.');
   };
 
   const getSiteName = (siteId?: string) => sites.find(s => s.id === siteId)?.name || 'Unassigned';
@@ -127,7 +95,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   const companyFacet = { key: 'company', label: 'Company', get: (r: { company_id?: string | null }) => getCompanyName(r.company_id || undefined) };
   const staffFilter = useDataFilter<Profile>(staff, {
     id: 'staff',
-    search: p => `${p.full_name} ${p.email}`,
+    search: p => `${p.full_name} ${p.email} ${p.phone || ''}`,
     facets: [
       { key: 'role', label: 'Role', get: p => p.role, format: humanize },
       { key: 'status', label: 'Status', get: p => (p.is_active ? 'active' : 'inactive'), format: statusLabel },
@@ -159,11 +127,11 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
     ],
   });
 
-  const changeStaff = async (profile: Profile, remove: boolean) => {
-    const res = remove ? await api.delete('/profiles/' + profile.id) : await api.post('/profiles/' + profile.id + '/deactivate', {});
-    if (res.error) return notify('error', `${profile.full_name} was not changed: ${res.error}`);
-    onUpdateStaff(profile.id, remove ? ({ deleted: true } as any) : { is_active: false });
-    notify('success', remove ? 'User deleted.' : 'Company admin deactivated.');
+  const changeStaff = async (p: Profile, what: 'delete' | 'deactivate' | 'activate') => {
+    const r = what === 'delete' ? await api.delete(`/profiles/${p.id}`) : await api.post(`/profiles/${p.id}/${what}`);
+    if (r.error) return notify('error', `${p.full_name} was not changed: ${r.error}`);
+    onUpdateStaff(p.id, what === 'delete' ? ({ deleted: true } as any) : { is_active: what === 'activate' });
+    notify('success', what === 'delete' ? `${p.full_name} was deleted.` : what === 'activate' ? `${p.full_name} can sign in again.` : `${p.full_name} can no longer sign in.`);
   };
   const deleteGuard = async (guard: Guard) => {
     const res = await api.delete('/guards/' + guard.id);
@@ -179,7 +147,6 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
     onGuardChanged?.(guard.id, { security_training: next });
     notify('success', 'Training updated.');
   };
-  const canReset = (p: Profile) => isSuperAdmin || (!!currentCompanyId && p.company_id === currentCompanyId && [UserRole.HR_OFFICER, UserRole.PROCUREMENT, UserRole.SUPERVISOR].includes(p.role));
 
   const staffColumns: Column<Profile>[] = [
     { key: 'name', header: 'Name', sort: 'name', mobile: 'title', cell: p => <div className="flex items-center gap-3 min-w-0"><Initial name={p.full_name} /><div className="min-w-0"><p className="font-semibold truncate">{p.full_name}</p><p className="text-sm text-slate-600 truncate">{p.email}</p></div></div> },
@@ -189,10 +156,13 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
     { key: 'added', header: 'Added', sort: 'added', className: 'hidden xl:table-cell', cell: p => <span className="whitespace-nowrap">{formatDate(p.created_at)}</span> },
     { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: p => (
       <div className="flex flex-wrap @min-[54rem]:flex-nowrap @min-[54rem]:justify-end gap-2">
-        {canReset(p) && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setResetTarget(p); setNewPass(''); setConfirmPass(''); }}>Set password</button>}
-        {isSuperAdmin && p.id !== currentUser.id && (p.role === UserRole.COMPANY_ADMIN
-          ? p.is_active && <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setConfirming({ title: `Deactivate ${p.full_name}?`, body: 'They will no longer be able to sign in.', label: 'Deactivate', run: () => changeStaff(p, false) })}>Deactivate</button>
-          : <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setConfirming({ title: `Delete ${p.full_name}?`, body: 'Their account is removed and cannot be brought back.', label: 'Delete user', run: () => changeStaff(p, true) })}>Delete</button>)}
+        {mayManage(p) && <>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditing(p); setNewName(p.full_name); setNewPhone(p.phone || ''); setNewRole(p.role); }}>Edit</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setResetTarget(p); setNewPass(''); setConfirmPass(''); }}>Set password</button>
+          {p.is_active === false ? <><button type="button" className="btn btn-secondary btn-sm" onClick={() => changeStaff(p, 'activate')}>Reactivate</button>
+            {(isSuperAdmin || isCompanyAdmin) && <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setConfirming({ title: `Delete ${p.full_name}?`, body: 'Their account is removed and cannot be brought back. Any site they supervise is left without a supervisor.', label: 'Delete account', run: () => changeStaff(p, 'delete') })}>Delete</button>}</>
+            : <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setConfirming({ title: `Deactivate ${p.full_name}?`, body: 'They are signed out and cannot sign in until you reactivate them.', label: 'Deactivate', run: () => changeStaff(p, 'deactivate') })}>Deactivate</button>}
+        </>}
       </div>) },
   ];
   const guardColumns: Column<Guard>[] = [
@@ -206,6 +176,8 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
       <div className="flex flex-wrap @min-[54rem]:flex-nowrap @min-[54rem]:justify-end gap-2">
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => onViewGuardAudit(g)}>View dossier</button>
         {currentUser.role !== UserRole.SUPERVISOR && !isSuperAdmin && String(g.status || '').toLowerCase() !== 'active' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenIntakeEditor?.(g)}>Open intake</button>}
+        {g.company_id && g.email && g.status === 'active' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setResetTarget({ id: g.id, full_name: g.full_name, email: g.email, guard: true }); setNewPass(''); setConfirmPass(''); }}>Set password</button>}
+        {g.company_id && !isSuperAdmin && g.status !== 'blacklisted' && <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setBlacklisting(g)}>Blacklist</button>}
         {isSuperAdmin && <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setConfirming({ title: `Delete ${g.full_name}?`, body: 'The guard record is removed and cannot be brought back.', label: 'Delete guard', run: () => deleteGuard(g) })}>Delete</button>}
       </div>) },
   ];
@@ -213,7 +185,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   return (
     <div className="space-y-5">
       <PageHeader title="Personnel" description="Staff accounts and guard records.">
-        {view === 'staff' && <button type="button" className="btn btn-primary" onClick={() => setIsAddModalOpen(true)}><Plus className="w-4 h-4" />Add staff</button>}
+        {view === 'staff' && <button type="button" className="btn btn-primary" onClick={() => { setNewName(''); setNewPhone(''); setNewRole(UserRole.SUPERVISOR); setIsAddModalOpen(true); }}><Plus className="w-4 h-4" />Add staff</button>}
       </PageHeader>
       <Tabs label="Personnel type" value={view} onChange={setView} items={[{ id: 'staff', label: 'Staff', count: staff.length }, { id: 'guards', label: 'Guards', count: companyGuards.length }]} />
 
@@ -226,7 +198,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
       </>}
 
       {resetTarget && (
-        <Modal title="Set password" description={resetTarget.full_name} onClose={() => setResetTarget(null)} footer={<>
+        <Modal title="Set password" description={`${resetTarget.full_name} signs in with ${resetTarget.email || 'their email'}.`} onClose={() => setResetTarget(null)} footer={<>
           <button type="button" className="btn btn-secondary" onClick={() => setResetTarget(null)}>Cancel</button>
           <button type="submit" form="reset-form" className="btn btn-primary" disabled={isSyncing || !newPass || newPass !== confirmPass}>Save password</button>
         </>}>
@@ -234,13 +206,13 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
             e.preventDefault();
             if (!newPass || newPass !== confirmPass) return;
             setIsSyncing(true);
-            const r = await api.post(`/profiles/${resetTarget.id}/reset-password`, { new_password: newPass });
+            const r = await api.post(`/${resetTarget.guard ? 'guards' : 'profiles'}/${resetTarget.id}/reset-password`, { new_password: newPass });
             setIsSyncing(false);
             if (r.error) return notify('error', `Password not saved: ${r.error}`);
             notify('success', 'Password saved.');
             setResetTarget(null); setNewPass(''); setConfirmPass('');
           }}>
-            <label className="block"><span className="field-label">New password</span><input type="password" autoComplete="new-password" className="field" value={newPass} onChange={e => setNewPass(e.target.value)} /></label>
+            <label className="block"><span className="field-label">New password, at least 8 characters</span><input type="password" minLength={8} autoComplete="new-password" className="field" value={newPass} onChange={e => setNewPass(e.target.value)} /></label>
             <label className="block"><span className="field-label">Repeat password</span><input type="password" autoComplete="new-password" className="field" value={confirmPass} onChange={e => setConfirmPass(e.target.value)} /></label>
             {confirmPass && newPass !== confirmPass && <p role="alert" className="text-[15px] text-red-700">The two passwords are different.</p>}
           </form>
@@ -255,12 +227,16 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
           <form id="staff-form" onSubmit={handleAddSubmit} className="grid sm:grid-cols-2 gap-4">
             <label className="block sm:col-span-2"><span className="field-label">Full name</span><input required className="field" value={newName} onChange={e => setNewName(e.target.value)} /></label>
             <label className="block sm:col-span-2"><span className="field-label">Email</span><input required type="email" className="field" value={newEmail} onChange={e => setNewEmail(e.target.value)} /></label>
-            {isSuperAdmin && <label className="block sm:col-span-2"><span className="field-label">Company</span><select required className="field" value={selectedCompanyForStaff} onChange={e => setSelectedCompanyForStaff(e.target.value)}><option value="">Choose a company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+            <label className="block sm:col-span-2"><span className="field-label">Phone</span><input type="tel" className="field" placeholder="0755 123 456" value={newPhone} onChange={e => setNewPhone(e.target.value)} /></label>
+            {isSuperAdmin && newRole !== UserRole.SYSTEM_HR && <label className="block sm:col-span-2"><span className="field-label">Company</span><select required className="field" value={selectedCompanyForStaff} onChange={e => setSelectedCompanyForStaff(e.target.value)}><option value="">Choose a company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
             <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.map(r => <option key={r} value={r}>{humanize(r)}</option>)}</select></label>
-            <label className="block"><span className="field-label">Temporary password</span><input required type="password" autoComplete="new-password" className="field" value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
+            <label className="block"><span className="field-label">First password</span><input required minLength={8} type="password" autoComplete="new-password" className="field" value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
           </form>
         </Modal>
       )}
+      {editing && <Modal title="Edit staff" description={editing.email} onClose={() => setEditing(null)} footer={<><button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>Cancel</button><button type="submit" form="edit-staff" className="btn btn-primary" disabled={isSyncing}>Save</button></>}>
+        <form id="edit-staff" onSubmit={saveStaff} className="space-y-4"><label className="block"><span className="field-label">Full name</span><input required className="field" value={newName} onChange={e => setNewName(e.target.value)} /></label><label className="block"><span className="field-label">Phone</span><input type="tel" className="field" value={newPhone} onChange={e => setNewPhone(e.target.value)} /></label>{editing.role !== UserRole.SYSTEM_HR && <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.filter(r => r !== UserRole.SYSTEM_HR).map(r => <option key={r} value={r}>{humanize(r)}</option>)}</select></label>}</form></Modal>}
+      {blacklisting && <ReasonModal danger title={`Blacklist ${blacklisting.full_name}?`} body="They are removed from their site and no company on AMINI can hire them." confirmLabel="Blacklist" onConfirm={reason => onBlacklist(blacklisting.id, reason)} onClose={() => setBlacklisting(null)} />}
       {confirming && <ConfirmModal title={confirming.title} body={confirming.body} confirmLabel={confirming.label} onConfirm={confirming.run} onClose={() => setConfirming(null)} />}
     </div>
   );

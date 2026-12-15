@@ -1,1342 +1,274 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { guardService } from './services/guardService';
-// import { generateAIResponse } from './services/ai'; // Uncomment if using AI
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Layout from './components/Layout';
 import Auth from './components/Auth';
-import IntakeManager from './components/IntakeManager';
-import VettingWorkflow from './components/VettingWorkflow';
-import ProcurementDashboard from './components/ProcurementDashboard';
-import StockInPage from './components/StockInPage';
-import BlacklistManager from './components/BlacklistManager';
-import OperationsEngine from './components/OperationsEngine';
-import SiteManager from './components/SiteManager';
-import TacticalMonitor from './components/TacticalMonitor';
-import DisciplinaryManager from './components/DisciplinaryManager';
-import PersonnelRegistry from './components/PersonnelRegistry';
-import CompanyRegistry from './components/CompanyRegistry';
-import ArchitectureOverview from './components/ArchitectureOverview';
-import ERDView from './components/ERDView';
-import CodeBlock from './components/CodeBlock';
-import InterviewReport from './components/InterviewReport';
-import ApplicantDashboard from './components/ApplicantDashboard';
-import GuardOperations from './components/GuardOperations';
-import GuardProfile from './components/GuardProfile';
-import Dashboard from './components/Dashboard';
-import { canOpen } from './components/navigation';
+import { canOpen, homeOf } from './components/navigation';
 import { FindItem } from './components/QuickFind';
-import NoticeBoard from './components/NoticeBoard';
-import WaitForApproval from './components/WaitForApproval';
-import ForensicDisclosure from './components/ForensicDisclosure';
-import PublicApplication from './components/PublicApplication';
-import SetPassword from './components/SetPassword';
-import RosterManager from './components/RosterManager';
 import { NotificationManager } from './components/Notification';
-import { AMINI_SQL_SCHEMA } from './constants/sql';
-import { api } from './services/api';
+import { humanize, notify } from './components/ui';
+import { presetFilter } from './components/ui/filters';
+import { api, session } from './services/api';
+import { Announcement, ApiResponse, AttendanceLog, Company, DisciplinaryCode, DisciplinaryRecord, Guard, IncidentReport, LeaveRequest, Profile, ResubmitRequest, Site, UserRole } from './types';
 
-import { Guard, Profile, UserRole, Company, Site, IncidentReport, DisciplinaryCode, LeaveRequest, Announcement, DisciplinaryRecord } from './types';
+// Each page is downloaded the first time it is opened, so signing in stays quick.
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const ControlRoom = lazy(() => import('./components/ControlRoom'));
+const UssdDesk = lazy(() => import('./components/UssdDesk'));
+const Notices = lazy(() => import('./components/Notices'));
+const ActivityLog = lazy(() => import('./components/ActivityLog'));
+const IntakeManager = lazy(() => import('./components/IntakeManager'));
+const VettingWorkflow = lazy(() => import('./components/VettingWorkflow'));
+const ProcurementDashboard = lazy(() => import('./components/ProcurementDashboard'));
+const StockInPage = lazy(() => import('./components/StockInPage'));
+const BlacklistManager = lazy(() => import('./components/BlacklistManager'));
+const OperationsEngine = lazy(() => import('./components/OperationsEngine'));
+const SiteManager = lazy(() => import('./components/SiteManager'));
+const TacticalMonitor = lazy(() => import('./components/TacticalMonitor'));
+const DisciplinaryManager = lazy(() => import('./components/DisciplinaryManager'));
+const PersonnelRegistry = lazy(() => import('./components/PersonnelRegistry'));
+const CompanyRegistry = lazy(() => import('./components/CompanyRegistry'));
+const ArchitectureOverview = lazy(() => import('./components/ArchitectureOverview'));
+const ERDView = lazy(() => import('./components/ERDView'));
+const SqlSchema = lazy(async () => { const [{ default: CodeBlock }, { AMINI_SQL_SCHEMA }] = await Promise.all([import('./components/CodeBlock'), import('./constants/sql')]); return { default: () => <CodeBlock code={AMINI_SQL_SCHEMA} /> }; });
+const InterviewReport = lazy(() => import('./components/InterviewReport'));
+const ApplicantDashboard = lazy(() => import('./components/ApplicantDashboard'));
+const GuardOperations = lazy(() => import('./components/GuardOperations'));
+const GuardProfile = lazy(() => import('./components/GuardProfile'));
+const NoticeBoard = lazy(() => import('./components/NoticeBoard'));
+const WaitForApproval = lazy(() => import('./components/WaitForApproval'));
+const ForensicDisclosure = lazy(() => import('./components/ForensicDisclosure'));
+
+interface Account { id: string; full_name: string; role: string; email: string; company_id?: string | null }
+interface Data {
+  guards: Guard[]; sites: Site[]; profiles: Profile[]; companies: Company[]; records: DisciplinaryRecord[]; codes: DisciplinaryCode[];
+  leave: LeaveRequest[]; attendance: AttendanceLog[]; notices: Announcement[]; edits: ResubmitRequest[]; blacklist: Guard[]; alerts: any[];
+}
+const EMPTY: Data = { guards: [], sites: [], profiles: [], companies: [], records: [], codes: [], leave: [], attendance: [], notices: [], edits: [], blacklist: [], alerts: [] };
+const ALL = Object.keys(EMPTY) as Array<keyof Data>;
+const savedAccount = (): Account | null => { try { return session.token() ? JSON.parse(localStorage.getItem('amini_user') || 'null') : null; } catch { return null; } };
+const Loading = () => <p role="status" className="py-16 text-center text-slate-600">Loading</p>;
+const PARTS: Record<keyof Data, (role: string) => string | null> = {
+  guards: r => (r === 'guard' || r === 'applicant' ? '/guards' : '/guards?view=list'),
+  sites: () => '/sites', profiles: () => '/profiles', companies: () => '/companies',
+  records: r => (r === 'applicant' ? null : '/disciplinary/records'), codes: () => '/disciplinary-codes',
+  leave: r => (r === 'applicant' ? null : '/ops/leave-requests'), attendance: r => (r === 'applicant' ? null : '/ops/attendance?hours=24'),
+  notices: () => '/announcements', edits: r => (['super_admin', 'system_hr', 'applicant'].includes(r) ? '/resubmit-requests' : null),
+  blacklist: r => (canOpen(r, 'blacklisted') ? '/guards/blacklisted' : null), alerts: r => (['super_admin', 'system_hr'].includes(r) ? '/admin/alerts/high-incidents' : null),
+};
 
 const App: React.FC = () => {
+  const [account, setAccount] = useState<Account | null>(savedAccount);
+  const [tab, setTab] = useState(() => homeOf(savedAccount()?.role));
+  const [data, setData] = useState<Data>(EMPTY);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [endedNote, setEndedNote] = useState('');
+  const [openedGuard, setOpenedGuard] = useState<Guard | null>(null);
+  const [intakeGuard, setIntakeGuard] = useState<Guard | null>(null);
+  const lastLoad = useRef(0);
+  const who = useRef(account?.id);
+  who.current = account?.id;
 
-  // --- Global State ---
-  const [account, setUser] = useState<Profile | Guard | null>(null);
-  const [activeTab, setActiveTab] = useState('overview');
-  const [selectedGuardForAudit, setSelectedGuardForAudit] = useState<Guard | null>(null);
-  const [showGuardApplication, setShowGuardApplication] = useState(false);
-  const [loading, setLoading] = useState(true); // Added global loading state
-  const [session, setSession] = useState<any>(null);
-  const [isInviteFlow, setIsInviteFlow] = useState(false);
+  const role = String(account?.role || '').toLowerCase();
+  const userRole = role as UserRole;
+  const companyId = account?.company_id || undefined;
+  const isGuard = role === 'guard', isApplicant = role === 'applicant';
+  const privileged = role === 'super_admin' || role === 'system_hr';
 
-  useEffect(() => {
-    const hash = typeof window !== 'undefined' ? window.location.hash : '';
-    if (hash && (hash.includes('type=invite') || hash.includes('type=recovery'))) {
-      setIsInviteFlow(true);
-    }
-    const token = localStorage.getItem('amini_auth_token');
-    const savedUser = localStorage.getItem('amini_user');
-    if (savedUser) {
-      try {
-        const u = JSON.parse(savedUser);
-        setUser(u);
-      } catch (e) {
-        console.error('Failed to restore user session', e);
-      }
-    }
-    setSession(token ? { access_token: token } : null);
+  const change = useCallback(<K extends keyof Data>(key: K, fn: (now: Data[K]) => Data[K]) => setData(d => ({ ...d, [key]: fn(d[key]) })), []);
+  const patchGuard = useCallback((id: string, u: Partial<Guard> | null) => change('guards', list => (u === null ? list.filter(g => g.id !== id) : list.map(g => (g.id === id ? { ...g, ...u } : g)))), [change]);
+  const addGuard = useCallback((g: Guard) => change('guards', list => [g, ...list.filter(x => x.id !== g.id)]), [change]);
+
+  const load = useCallback(async (parts: Array<keyof Data> = ALL) => {
+    const id = account?.id;
+    if (!id) return;
+    const results = await Promise.all(parts.map(async k => { const p = PARTS[k](role); return [k, p ? await api.get<any[]>(p) : { data: [] }] as [keyof Data, ApiResponse<any[]>]; }));
+    if (who.current !== id) return; // someone else signed in while this was loading
+    setData(d => ({ ...d, ...Object.fromEntries(results.filter(([, r]) => r.data).map(([k, r]) => [k, r.data])) }));
+    const failed = results.find(([, r]) => r.error);
+    if (parts === ALL) { setLoadError(failed ? failed[1].error! : ''); setLoading(false); lastLoad.current = Date.now(); }
+  }, [account?.id, role]);
+
+  const signIn = useCallback((s: { token: string; file_token?: string; user: Account }) => {
+    session.save(s);
+    try { localStorage.setItem('amini_user', JSON.stringify(s.user)); } catch { }
+    setEndedNote(''); setData(EMPTY); setLoading(true); setOpenedGuard(null); setIntakeGuard(null);
+    setTab(homeOf(String(s.user.role).toLowerCase()));
+    setAccount(s.user);
+  }, []);
+  const signOut = useCallback((note = '') => {
+    session.clear();
+    setAccount(null); setData(EMPTY); setLoading(true); setOpenedGuard(null); setIntakeGuard(null); setEndedNote(note);
   }, []);
 
-  // --- Data State ---
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [sites, setSites] = useState<Site[]>([]);
-  const [guards, setGuards] = useState<Guard[]>([]);
-  const [incidents, setIncidents] = useState<IncidentReport[]>([]);
-  const [disciplinaryRecords, setDisciplinaryRecords] = useState<DisciplinaryRecord[]>([]);
-  const [equipment, setEquipment] = useState<any[]>([]);
-  const [disciplinaryCodes, setDisciplinaryCodes] = useState<DisciplinaryCode[]>([]);
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
-  const [attendanceLogs, setAttendanceLogs] = useState<any[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [resubmitRequests, setResubmitRequests] = useState<any[]>([]);
-  const [dbCompanyId, setDbCompanyId] = useState<string | undefined>(undefined);
-  const [blacklistedGuards, setBlacklistedGuards] = useState<Guard[]>([]);
-  // The server signs an active guard in with role "guard" and only a few fields.
-  // The guard screens need the guard record itself, so swap it in once it has loaded.
-  const user = useMemo<Profile | Guard | null>(() => {
-    if (!account || String((account as any).role || '').toLowerCase() !== 'guard') return account;
-    const { role, ...basics } = account as any;
-    return {
-      education_history: [], guarantors: [], work_history: [], status: 'active', ...basics,
-      ...(guards.find(g => g.id === account.id) || {})
-    } as Guard;
-  }, [account, guards]);
-  const [redAlerts, setRedAlerts] = useState<Array<{ guard_id: string; full_name: string; company_name: string | null; incident_description?: string | null }>>([]);
-
-  // --- 1. STRICT DATA FETCHING ---
-  const deduplicateByField = <T,>(data: T[], field: string): T[] => {
-    const seen = new Set<any>();
-    return (data || []).filter(item => {
-      const val = (item as any)?.[field];
-      if (val === undefined || val === null) return false;
-      if (seen.has(val)) return false;
-      seen.add(val);
-      return true;
-    });
-  };
-
-  const isFetchingRef = useRef(false);
-  const fetchRealData = useCallback(async () => {
-    if (isFetchingRef.current) return;
-    isFetchingRef.current = true;
-    let isMounted = true;
-    try {
-      const [guardsRes, sitesRes, profilesRes, companiesRes, recordsRes, codesRes] = await Promise.all([
-        guardService.getGuards(),
-        api.get<Site[]>('/sites'),
-        api.get<Profile[]>('/profiles'),
-        api.get<Company[]>('/companies'),
-        api.get<DisciplinaryRecord[]>('/disciplinary/records').catch(() => ({ data: [] })),
-        api.get<DisciplinaryCode[]>('/disciplinary-codes').catch(() => ({ data: [] }))
-      ]);
-      if (isMounted) {
-        if (guardsRes.data) setGuards(deduplicateByField(guardsRes.data, 'id'));
-        if (sitesRes.data) setSites(deduplicateByField(sitesRes.data as Site[], 'id'));
-        if (profilesRes.data) setProfiles(deduplicateByField(profilesRes.data as Profile[], 'id'));
-        if (companiesRes.data) setCompanies(deduplicateByField(companiesRes.data as Company[], 'id'));
-        if (codesRes.data) setDisciplinaryCodes(deduplicateByField(codesRes.data as DisciplinaryCode[], 'code'));
-        if (recordsRes.data) {
-          const rawRecords = recordsRes.data as DisciplinaryRecord[];
-          setDisciplinaryRecords(deduplicateByField(rawRecords, 'id'));
-          const mappedIncidents: IncidentReport[] = rawRecords.map(r => {
-            const pts = r.penalty_points || 0;
-            let sev: 'low' | 'medium' | 'high' | 'critical' = 'low';
-            if (pts >= 20) sev = 'critical';
-            else if (pts >= 15) sev = 'high';
-            else if (pts >= 10) sev = 'medium';
-            else if (pts >= 5) sev = 'low';
-
-            return {
-              id: r.id,
-              guard_id: r.guard_id,
-              site_id: undefined,
-              code: r.incident_code || 'OTHER_REPORT',
-              notes: r.formal_report || '',
-              evidence_url: r.evidence_url || '',
-              penalty_points: Math.abs(pts),
-              severity: sev,
-              reported_by: 'HR System',
-              created_at: r.created_at
-            };
-          });
-          setIncidents(deduplicateByField(mappedIncidents, 'id'));
-        }
-        setLoading(false);
-      }
-    } catch (error) {
-      console.error("❌ Error fetching data:", error);
-      if (isMounted) setLoading(false);
-    } finally {
-      isFetchingRef.current = false;
-    }
-    return () => { isMounted = false; };
-  }, []);
+  // Opening the app again: renew the session first, so a role change or a closed account takes effect.
+  const renewed = useRef(false);
   useEffect(() => {
-    const token = localStorage.getItem('amini_auth_token');
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-    fetchRealData();
-  }, [user?.id]);
+    if (!account) return;
+    let off = false;
+    (async () => {
+      if (!renewed.current) {
+        renewed.current = true;
+        const r = await api.post<any>('/auth/refresh');
+        if (off) return;
+        if (r.data) {
+          session.save(r.data);
+          try { localStorage.setItem('amini_user', JSON.stringify(r.data.user)); } catch { }
+          if (r.data.user.role !== account.role || r.data.user.company_id !== account.company_id) { setTab(homeOf(r.data.user.role)); setAccount(r.data.user); return; }
+        } else if (r.status === 401) return signOut('Your session has ended. Sign in again.');
+      }
+      load();
+    })();
+    return () => { off = true; };
+  }, [account?.id, account?.role, account?.company_id]);
 
   useEffect(() => {
-    const refreshOnBlacklist = async () => {
-      if (activeTab !== 'blacklisted') return;
-      try {
-        const res = await api.get<Guard[]>('/guards/blacklisted');
-        if (res?.data) {
-          setBlacklistedGuards(deduplicateByField(res.data as Guard[], 'id'));
-        } else {
-          setBlacklistedGuards([]);
-        }
-      } catch (err) {
-        console.error('Failed to load blacklisted guards:', err);
-        setBlacklistedGuards([]);
-      }
-    };
-    refreshOnBlacklist();
-  }, [activeTab]);
+    const ended = () => signOut('Your session has ended. Sign in again.');
+    const back = () => { if (document.visibilityState === 'visible' && lastLoad.current && Date.now() - lastLoad.current > 60000) load(); };
+    window.addEventListener('amini:session-ended', ended);
+    document.addEventListener('visibilitychange', back);
+    return () => { window.removeEventListener('amini:session-ended', ended); document.removeEventListener('visibilitychange', back); };
+  }, [signOut, load]);
 
-  // --- Derived State Helpers ---
-  const isGuard = user && !('role' in user);
-  const isApplicant = !!user && ('role' in user) && (user as any).role === 'applicant';
-  const userRole: UserRole | string | null = (user && ('role' in user)) ? (user as any).role : null;
-  const roleText = (user && ('role' in user)) ? String((user as any).role || '').toLowerCase() : '';
-  const isSystemHR = roleText === 'system_hr';
-  const userCompanyId = isGuard ? (user as Guard).company_id : (user as Profile)?.company_id;
-  const currentUserName = user?.full_name || 'N/A';
-
-  useEffect(() => {
-    const isSuperAdmin = userRole === UserRole.SUPER_ADMIN;
-    if (activeTab === 'wait-approval' && !(isSystemHR || isSuperAdmin)) {
-      setActiveTab('overview');
-    }
-  }, [activeTab, isSystemHR, userRole]);
-
-  // --- Sync User Company with DB ---
-  useEffect(() => {
-    const resolveCompanyUuid = async () => {
-      if (!userCompanyId || userRole === UserRole.SUPER_ADMIN) {
-        setDbCompanyId(undefined);
-        return;
-      }
-      const currentCompany = companies.find(c => c.id === userCompanyId);
-      const desiredSlug = currentCompany?.slug;
-      const desiredName = currentCompany?.name;
-      const desiredEmail = currentCompany?.contact_email || 'ops@company.local';
-
-      if (!desiredSlug || !desiredName) {
-        setDbCompanyId(undefined);
-        return;
-      }
-
-      const match = companies.find(c => c.slug === desiredSlug || c.name === desiredName);
-      if (match) {
-        setDbCompanyId(match.id);
-        return;
-      }
-
-      // Auto-create company if missing (Mock Logic Support)
-      try {
-        const result = await api.post('/companies', {
-          name: desiredName,
-          slug: desiredSlug,
-          contact_email: desiredEmail,
-          is_active: true
-        });
-        const data = result.data as Company;
-        if (data?.id) {
-          setDbCompanyId(data.id);
-          setCompanies(prev => [data, ...prev]);
-        }
-      } catch {
-        setDbCompanyId(undefined);
-      }
-    };
-    resolveCompanyUuid();
-  }, [userCompanyId, userRole, companies]);
-
-  useEffect(() => {
-    const fetchDisciplinaryRecords = async () => {
-      if (!userCompanyId || userCompanyId === 'undefined' || userCompanyId === 'null') return;
-      try {
-        const res = await api.get('/disciplinary/records?company_id=' + userCompanyId);
-        if (res && res.data) {
-          setDisciplinaryRecords(res.data as DisciplinaryRecord[]);
-        }
-      } catch (e) { }
-    };
-    fetchDisciplinaryRecords();
-  }, [userCompanyId]);
-
-  // Red Alerts for Super Admin: load on login
-  useEffect(() => {
-    const loadRedAlerts = async () => {
-      if (userRole !== UserRole.SUPER_ADMIN) return;
-      try {
-        const r = await api.get('/admin/alerts/high-incidents');
-        const arr = (r?.data || []) as any[];
-        setRedAlerts(arr);
-        if (arr.length > 0) {
-          (window as any).showNotification?.('error', `${arr.length} high-risk guard${arr.length === 1 ? '' : 's'} to review`);
-        }
-      } catch { }
-    };
-    loadRedAlerts();
-  }, [user?.id, userRole]);
-  // (Removed diagnostics and temporary company override)
-
-  // --- Filter Data based on Multi-Tenancy ---
-  const filteredGuards = useMemo(() => {
-    if (isApplicant) return [];
-    if (roleText === 'system_hr') {
-      const list = (guards || []).filter(g => {
-        const s = String((g as any)?.status || '').toLowerCase();
-        const hasNoCompany = !g?.company_id || g?.company_id === '';
-        return hasNoCompany && (s === 'pending_approval' || s === 'submitted_application');
-      });
-      return list;
-    }
-    if (userRole === UserRole.SUPER_ADMIN) return (guards || []);
-    if (isGuard) return [user as Guard];
-
-    // Company HR/Admin visibility: 
-    // 1. Their own hired guards
-    // 2. Guards in marketplace (available for anyone)
-    // 3. Guards pending_approval (visibility for vetting)
-    return guards
-      .filter(Boolean)
-      .filter(g => {
-        const status = String((g as any)?.status || '').toLowerCase();
-        const isMyGuard = g?.company_id === userCompanyId;
-        const isMarketplace = status === 'marketplace' || status === 'pending_approval';
-        return isMyGuard || isMarketplace;
-      });
-  }, [guards, userRole, userCompanyId, isGuard, user, roleText]);
-
-  const filteredSites = useMemo(() => {
-    if (isApplicant) return [];
-    if (userRole === UserRole.SUPER_ADMIN) return (sites || []);
-    return sites
-      .filter(Boolean)
-      .filter(s => s?.company_id === userCompanyId);
-  }, [sites, userRole, userCompanyId]);
-
-  const filteredIncidents = useMemo(() => {
-    if (isApplicant) return [];
-    if (userRole === UserRole.SUPER_ADMIN) return (incidents || []);
-    const companyGuardIds = (guards || [])
-      .filter(g => g && g.company_id === userCompanyId)
-      .map(g => g.id);
-    return incidents
-      .filter(Boolean)
-      .filter(i => companyGuardIds.includes(i?.guard_id));
-  }, [incidents, userRole, userCompanyId, guards]);
-
-  const unreadAlertsCount = useMemo(() => {
-    const highOrCritical = (i: IncidentReport) => {
-      const sev = String(i.severity || '').toLowerCase();
-      return sev === 'high' || sev === 'critical';
-    };
-    if (isApplicant) return 0;
-    if (isGuard && user) {
-      return (incidents || []).filter(i => i?.guard_id === (user as Guard)?.id).length;
-    }
-    if (userRole === UserRole.HR_OFFICER || userRole === UserRole.SUPERVISOR) {
-      return filteredIncidents.filter(highOrCritical).length;
-    }
-    return filteredIncidents.length;
-  }, [incidents, filteredIncidents, isGuard, isApplicant, user, guards, userRole]);
-
-  const filteredAnnouncements = useMemo(() => {
-    if (userRole === UserRole.SUPER_ADMIN) return (announcements || []);
-    return announcements
-      .filter(Boolean)
-      .filter(a => a?.company_id === userCompanyId);
-  }, [announcements, userRole, userCompanyId]);
-
-  const computeReadiness = useCallback((g: Guard) => {
-    let score = 0;
-    const personalOk = !!g.full_name && !!g.phone && !!g.nida_number;
-    if (personalOk) score += 25;
-    const educationOk = Array.isArray(g.education_history) && g.education_history.length > 0;
-    if (educationOk) score += 25;
-    const guarantorsOk = Array.isArray(g.guarantors) && g.guarantors.length >= 2;
-    if (guarantorsOk) score += 25;
-    const documentsOk = !!(g.nida_front_url || g.birth_cert_url || g.cv_url || g.passport_photo_url);
-    if (documentsOk) score += 25;
-    return score;
+  /** Runs a change on the server and only shows it as done once the server has said yes. */
+  const act = useCallback(async <T,>(request: Promise<ApiResponse<T>>, done: string | null, after?: (out: T) => void): Promise<boolean> => {
+    const r = await request;
+    if (r.error || r.data === undefined) { notify('error', r.error || 'That was not saved. Try again.'); return false; }
+    after?.(r.data);
+    if (done) notify('success', done);
+    return true;
   }, []);
 
-  const filteredLeaveRequests = useMemo(() => {
-    if (userRole === UserRole.SUPER_ADMIN) return (leaveRequests || []);
-    const companyGuardIds = guards
-      .filter(Boolean)
-      .filter(g => g?.company_id === userCompanyId)
-      .map(g => g?.id)
-      .filter(Boolean);
-    return leaveRequests
-      .filter(Boolean)
-      .filter(r => companyGuardIds.includes(r?.guard_id));
-  }, [leaveRequests, userRole, userCompanyId, guards]);
+  // ---- What each person sees ----
+  const me = isGuard || isApplicant ? data.guards.find(g => g.id === account?.id) : undefined;
+  const user = useMemo(() => (me ? ({ ...me, role, email: me.email || account?.email } as any) : account) as any, [me, account, role]);
+  const companyGuards = useMemo(() => (privileged ? data.guards : data.guards.filter(g => g.company_id === companyId || g.status === 'marketplace')), [data.guards, privileged, companyId]);
+  const toIncident = (r: DisciplinaryRecord): IncidentReport => ({
+    id: r.id, guard_id: r.guard_id, site_id: r.site_id, site_name: r.site_name, title: r.title, code: r.incident_code || 'OTHER_REPORT', notes: r.formal_report || '', evidence_url: r.evidence_url || '',
+    penalty_points: Math.abs(r.penalty_points || 0), severity: r.severity || (r.penalty_points >= 20 ? 'critical' : r.penalty_points >= 15 ? 'high' : r.penalty_points >= 10 ? 'medium' : 'low'), reported_by: r.reported_by_name, is_site_report: !!r.is_site_report, created_at: r.created_at,
+  });
+  const reports = useMemo(() => data.records.map(toIncident), [data.records]);
+  const incidents = useMemo(() => reports.filter(r => !r.is_site_report), [reports]);
+  const siteReports = useMemo(() => reports.filter(r => r.is_site_report), [reports]);
+  const pendingLeave = data.leave.filter(l => l.status === 'pending').length;
+  const alertCount = canOpen(role, 'control') && role !== 'supervisor' ? pendingLeave : data.alerts.length;
 
-  const filteredDisciplinaryCodes = useMemo(() => {
-    if (userRole === UserRole.SUPER_ADMIN) return disciplinaryCodes;
-    return disciplinaryCodes.filter(c => !c.company_id || c.company_id === userCompanyId);
-  }, [disciplinaryCodes, userCompanyId, userRole]);
-
-  const [selectedGuardForIntake, setSelectedGuardForIntake] = useState<Guard | null>(null);
-
-  const openGuard = useCallback(async (g: Guard) => {
-    const res = await api.get<Guard>(`/guards/${g.id}`);
-    setSelectedGuardForAudit(res?.data || g);
-  }, []);
+  const openGuard = useCallback(async (g: { id: string }) => { const r = await api.get<Guard>(`/guards/${g.id}`); if (r.data) setOpenedGuard(r.data); else notify('error', r.error || 'The guard could not be opened.'); }, []);
 
   const findItems = useMemo<FindItem[]>(() => {
-    const siteName = (id?: string) => sites.find(x => x.id === id)?.name;
+    if (isGuard || isApplicant) return [];
+    const siteName = new Map(data.sites.map(s => [s.id, s.name])), company = new Map(data.companies.map(c => [c.id, c.name]));
+    const jump = (page: string, list: string, q: string) => () => { presetFilter(list, { q }); setTab(page); };
     return [
-      ...filteredGuards.map(g => ({ id: g.id, title: g.full_name || 'Guard', detail: [g.nida_number, siteName(g.current_site_id)].filter(Boolean).join(', '), kind: 'Guard' as const, open: () => { openGuard(g); } })),
-      ...(canOpen(userRole, 'sites') ? filteredSites.map(x => ({ id: x.id, title: x.name, detail: companies.find(c => c.id === x.company_id)?.name || '', kind: 'Site' as const, open: () => setActiveTab('sites') })) : []),
-      ...(canOpen(userRole, 'companies') ? companies.map(c => ({ id: c.id, title: c.name, detail: c.contact_email || '', kind: 'Company' as const, open: () => setActiveTab('companies') })) : []),
+      ...companyGuards.map(g => ({ id: g.id, title: g.full_name || 'Guard', detail: [g.nida_number, g.phone, siteName.get(g.current_site_id || '')].filter(Boolean).join(', '), kind: 'Guard' as const, open: () => { openGuard(g); } })),
+      ...(canOpen(role, 'sites') ? data.sites.map(s => ({ id: s.id, title: s.name, detail: company.get(s.company_id) || '', kind: 'Site' as const, open: jump('sites', 'sites', s.name) })) : []),
+      ...(canOpen(role, 'registry') ? data.profiles.map(p => ({ id: p.id, title: p.full_name, detail: [humanize(p.role), p.phone, p.email].filter(Boolean).join(', '), kind: 'Staff' as const, open: jump('registry', 'staff', p.full_name) })) : []),
+      ...(canOpen(role, 'companies') ? data.companies.map(c => ({ id: c.id, title: c.name, detail: c.contact_email || '', kind: 'Company' as const, open: jump('companies', 'companies', c.name) })) : []),
     ];
-  }, [filteredGuards, filteredSites, companies, sites, userRole, openGuard]);
+  }, [companyGuards, data.sites, data.profiles, data.companies, role, openGuard, isGuard, isApplicant]);
 
-  // --- Actions ---
+  // ---- Changes shared by several pages ----
+  const lockGuard = (id: string, company: string, notes: string, schedule?: { date: string; location: string }) => act(
+    api.patch<Guard>(`/guards/${id}`, { status: 'interviewing', company_id: company, dossier_data: { interviewer_notes: notes, interview_schedule: schedule?.date ? schedule : null, interview_source: privileged ? 'sys_hr' : 'company_hr', interview_locked_at: new Date().toISOString() } }),
+    'Applicant called for interview.', g => patchGuard(id, g));
 
-  const handleLogin = (loggedInUser: Profile | Guard) => {
-    const pendingAccount = localStorage.getItem('pending_guard_account');
-    let finalUser = loggedInUser;
-    let needsIntake = false;
-
-    if (finalUser && !('role' in finalUser)) {
-      const g = finalUser as Guard;
-      if (String((g as any)?.status || '').toLowerCase() === 'blacklisted') {
-        (window as any).showNotification?.('error', 'Your account has been blacklisted. Please contact the deployment office.');
-        try { localStorage.removeItem('amini_auth_token'); } catch { }
-        return;
-      }
+  const finalize = async (id: string, result: 'pass' | 'fail' | 'blacklisted', terms?: any, reason?: string): Promise<boolean> => {
+    if (result === 'pass') {
+      const ok = await act(api.patch<Guard>(`/guards/${id}`, { status: 'active', current_site_id: terms.siteId, assigned_supervisor_id: terms.supervisorId || null, agreed_salary: Number(terms.salary), contract_start_date: terms.startDate || null, contract_end_date: terms.endDate || null, employment_contract_url: terms.contractUrl || null, has_signed_contract: !!terms.contractUrl }),
+        'Guard hired and active.', g => patchGuard(id, g));
+      if (ok) await api.post('/interview-logs', { guard_id: id, outcome: 'passed', interview_date: terms.interviewDate || null, comments: { interview_notes: terms.interviewNotes || null }, deployment_contract_url: terms.contractUrl || null });
+      return ok;
     }
+    const why = reason || 'Not given';
+    if (result === 'blacklisted') return blacklist(id, why);
+    const ok = await act(api.patch<Guard>(`/guards/${id}`, { status: 'marketplace' }), 'Applicant returned to the marketplace.', g => patchGuard(id, g));
+    if (ok) api.post('/interview-logs', { guard_id: id, outcome: 'failed', comments: { rejection_reason: why } });
+    return ok;
+  };
+  const blacklist = (id: string, reason: string) => act(api.post(`/guards/${id}/blacklist`, { reason }), 'Guard blacklisted.', () => {
+    patchGuard(id, { status: 'blacklisted', performance_score: 0, current_site_id: undefined, assigned_supervisor_id: undefined });
+    change('alerts', a => a.filter(x => x.guard_id !== id));
+    load(['blacklist', 'records']);
+  });
+  const reinstate = (id: string) => act(api.post(`/guards/${id}/reinstate`), 'Guard reinstated. They are in the marketplace again.', () => { patchGuard(id, { status: 'marketplace', company_id: undefined, performance_score: 100 }); change('blacklist', b => b.filter(g => g.id !== id)); });
+  const reportIncident = (guardId: string, r: { code: string; notes: string; points?: number; evidence_url?: string; site_id?: string }) => act(
+    api.post<any>('/disciplinary/records', { guard_id: guardId, incident_type: r.code, description: r.notes, penalty_points: r.points, evidence_url: r.evidence_url, site_id: r.site_id }), null, out => {
+      change('records', list => [out.data, ...list]);
+      patchGuard(guardId, { performance_score: out.guard.performance_score, status: out.guard.status });
+      notify(out.guard.status === 'blacklisted' ? 'warning' : 'success', out.guard.status === 'blacklisted' ? 'Incident saved. The score fell to 5% or less, so the guard is now blacklisted.' : `Incident saved. Score is now ${Math.round(out.guard.performance_score)}%.`);
+      if (out.guard.status === 'blacklisted') load(['blacklist']);
+    });
+  const decideLeave = (id: string, status: 'approved' | 'rejected') => act(api.patch<LeaveRequest>(`/ops/leave-requests/${id}`, { status }), status === 'approved' ? 'Leave approved. Their shifts on those days now need cover.' : 'Leave rejected.', r => change('leave', l => l.map(x => (x.id === id ? { ...x, ...r } : x))));
+  const intakeDone = (g: Guard) => { addGuard(g); if (isApplicant) { setTab('application-status'); load(['edits']); } else if (intakeGuard) { setIntakeGuard(null); setTab('registry'); } };
 
-    const aminiPending = localStorage.getItem('amini_pending_guard');
-    if (aminiPending && loggedInUser && !('role' in loggedInUser)) {
-      try {
-        const ap = JSON.parse(aminiPending);
-        const guard = loggedInUser as Guard;
-        const matchByNida = !!guard.nida_number && !!ap.nida_number && guard.nida_number.replace(/\D/g, '') === String(ap.nida_number).replace(/\D/g, '');
-        const matchByName = !!guard.full_name && !!ap.full_name && guard.full_name.trim().toLowerCase() === String(ap.full_name).trim().toLowerCase();
-        if (matchByNida || matchByName) {
-          needsIntake = true;
-        }
-      } catch { }
+  if (!account) return <NotificationManager><Auth onSession={signIn} note={endedNote} /></NotificationManager>;
+
+  const page = () => {
+    if (isApplicant || isGuard) {
+      if (!me) return loading ? <Loading /> : <div className="panel p-8 text-center"><p>{loadError || 'Your record could not be loaded.'}</p><button type="button" className="btn btn-primary mt-4" onClick={() => load()}>Try again</button></div>;
+      const site = data.sites.find(s => s.id === me.current_site_id);
+      if (isGuard) return tab === 'overview' ? <GuardProfile guard={me} incidents={incidents} />
+        : <GuardOperations guard={me} site={site} sites={data.sites} supervisor={data.profiles.find(p => p.id === site?.supervisor_id)} announcements={data.notices} leaveRequests={data.leave} attendance={data.attendance} onChanged={parts => load(parts)} />;
+      if (tab === 'profile-update') return <IntakeManager key={me.updated_at} guards={data.guards} userRole={userRole} onComplete={intakeDone} isApplicantFlow applicantData={me} />;
+      if (tab === 'notice-board') return <NoticeBoard guard={me} announcements={data.notices} />;
+      return <ApplicantDashboard guard={me} requests={data.edits} onContinue={() => setTab('profile-update')} onRequestEdit={reason => act(api.post<ResubmitRequest>('/resubmit-requests', { reason }), 'Request sent to HR.', r => change('edits', l => [r, ...l]))} />;
     }
-
-    if (pendingAccount && loggedInUser && !('role' in loggedInUser)) {
-      try {
-        const accountData = JSON.parse(pendingAccount);
-        const pendingGuard = accountData.guard;
-        // Guard records don't have email - compare by ID only
-        const isPendingAccount = pendingGuard.id === loggedInUser.id;
-
-        if (isPendingAccount) {
-          const existingGuard = guards.find(g => g.id === pendingGuard.id);
-          if (!existingGuard) {
-            setGuards(prev => [...prev, pendingGuard]);
-          }
-          finalUser = pendingGuard;
-          needsIntake = accountData.needs_intake || false;
-        }
-      } catch (e) {
-        console.error('Error parsing pending account data:', e);
-      }
-    }
-
-    setUser(finalUser);
-    if (finalUser) {
-      localStorage.setItem('amini_user', JSON.stringify(finalUser));
-    }
-
-    if (finalUser && !('role' in finalUser)) {
-      const g = finalUser as Guard;
-      const saraEmail = String((g as any)?.email || '').toLowerCase();
-      if (saraEmail === 'sara@amini.co.tz') {
-        setActiveTab('profile-update');
-        return;
-      }
-      if (needsIntake) {
-        setActiveTab('profile-update');
-        return;
-      }
-      const s = String((g as any)?.status || '').toLowerCase();
-      if (s === 'draft') {
-        setActiveTab('profile-update');
-      } else if (s === 'active') {
-        setActiveTab('overview');
-      } else {
-        setActiveTab('application-status');
-      }
-    } else {
-      const roleText = String((finalUser as any)?.role || '').toLowerCase();
-      const saraEmail = String((finalUser as any)?.email || '').toLowerCase();
-      if (saraEmail === 'sara@amini.co.tz') {
-        setActiveTab('profile-update');
-        return;
-      }
-      if (roleText === 'applicant') {
-        setActiveTab('profile-update');
-      } else {
-        const home = canOpen(roleText, 'vetting') ? 'vetting' : 'overview';
-        setActiveTab(home);
-        try {
-          if (home === 'vetting' && typeof window !== 'undefined') {
-            window.location.hash = '#vetting';
-          }
-        } catch { }
-      }
+    if (tab === 'intake-edit' && intakeGuard) return <IntakeManager key={intakeGuard.id} guards={data.guards} userRole={userRole} onComplete={intakeDone} isApplicantFlow applicantData={intakeGuard} />;
+    if (!canOpen(role, tab)) return <p className="panel p-8 text-center text-slate-600">Your role cannot open this page.</p>;
+    const staffUser = user as Profile;
+    switch (tab) {
+      case 'overview': return <Dashboard guards={companyGuards} sites={data.sites} incidents={incidents} disciplinaryCodes={data.codes} leaveRequests={data.leave} profiles={data.profiles} companies={data.companies} redAlerts={data.alerts} userRole={userRole} loading={loading} onOpenGuard={openGuard} onNavigate={setTab} onBlacklist={blacklist} />;
+      case 'control': return <ControlRoom role={role} companies={data.companies} companyId={companyId} onOpenGuard={openGuard} onLeaveChanged={() => load(['leave'])} onNavigate={setTab} />;
+      case 'ussd': return <UssdDesk guards={companyGuards.filter(g => g.company_id && g.status === 'active')} profiles={data.profiles} sites={data.sites} companies={data.companies} role={role} companyId={companyId} onGuardChanged={patchGuard} />;
+      case 'notices': return <Notices notices={data.notices} companies={data.companies} role={role} onPost={(title, content, company) => act(api.post<Announcement>('/announcements', { title, content, company_id: company }), 'Notice posted.', a => change('notices', l => [a, ...l]))} onDelete={id => act(api.delete(`/announcements/${id}`), 'Notice deleted.', () => change('notices', l => l.filter(a => a.id !== id)))} />;
+      case 'activity': return <ActivityLog isSuperAdmin={role === 'super_admin'} />;
+      case 'intake': return <IntakeManager guards={companyGuards} userRole={userRole} onComplete={intakeDone} onImported={() => load(['guards'])} sites={data.sites} profiles={data.profiles} companies={data.companies} incidents={incidents} disciplinaryCodes={data.codes} onLock={lockGuard} onFinalize={finalize} currentUser={staffUser} />;
+      case 'wait-approval': return <WaitForApproval guards={companyGuards} onOpenDossier={openGuard}
+        onApprove={id => act(api.post(`/guards/${id}/approve`), 'Approved. They are in the marketplace.', () => patchGuard(id, { status: 'marketplace', company_id: undefined }))}
+        onRequestEdit={(id, reason) => act(api.post(`/guards/${id}/request-improvement`, { reason }), 'The applicant can now change their application.', () => patchGuard(id, { status: 'improvement_required' }))} />;
+      case 'vetting': return <VettingWorkflow guards={companyGuards} sites={data.sites} profiles={data.profiles} companies={data.companies} incidents={incidents} disciplinaryCodes={data.codes} onLock={lockGuard} onFinalize={finalize} onGuardChanged={patchGuard} currentUser={staffUser} resubmitRequests={data.edits.filter(r => r.status === 'pending')}
+        onResubmitDecision={(requestId, guardId, status) => { act(api.patch<ResubmitRequest>(`/resubmit-requests/${requestId}`, { status }), status === 'approved' ? 'Allowed. The applicant can edit again.' : 'Request rejected.', r => { change('edits', l => l.map(x => (x.id === requestId ? r : x))); if (status === 'approved') patchGuard(guardId, { status: 'draft' }); }); }} />;
+      case 'interview-report': return <InterviewReport guards={companyGuards} companyId={companyId} />;
+      case 'procurement': return <ProcurementDashboard guards={companyGuards} companyId={companyId} onGuardChanged={patchGuard} />;
+      case 'stock-in': return <StockInPage companyId={companyId as string} />;
+      case 'operations': return <OperationsEngine guards={companyGuards} sites={data.sites} incidents={incidents} siteReports={siteReports} attendance={data.attendance} disciplinaryCodes={data.codes} currentUser={staffUser} onReportIncident={reportIncident} onAttendance={() => load(['attendance'])} />;
+      case 'roster': return <RosterPage guards={companyGuards} sites={data.sites} currentUser={staffUser} userRole={userRole} />;
+      case 'tactical-monitor': return <TacticalMonitor sites={data.sites} guards={companyGuards} attendanceLogs={data.attendance} onRefresh={() => load(['attendance'])} />;
+      case 'disciplinary': return <DisciplinaryManager guards={companyGuards} profiles={data.profiles} companies={data.companies} incidents={incidents} disciplinaryCodes={data.codes} leaveRequests={data.leave} sites={data.sites} userRole={userRole} companyId={companyId} onUpdateLeaveStatus={decideLeave} onViewGuardAudit={openGuard} onSaveRecord={reportIncident}
+        onAddPolicy={p => act(api.post<DisciplinaryCode>('/disciplinary-codes', p), 'Policy added.', c => change('codes', l => [...l, c]))}
+        onUpdatePolicy={(code, u) => act(api.patch<DisciplinaryCode>(`/disciplinary-codes/${encodeURIComponent(code)}`, u), 'Policy saved.', c => change('codes', l => l.map(x => (x.code === code ? c : x))))}
+        onDeletePolicy={code => act(api.delete(`/disciplinary-codes/${encodeURIComponent(code)}`), 'Policy deleted.', () => change('codes', l => l.filter(x => x.code !== code)))} />;
+      case 'sites': return <SiteManager sites={data.sites} profiles={data.profiles} guards={data.guards} companies={data.companies} userRole={userRole}
+        onSave={(id, values) => act(id ? api.patch<Site>(`/sites/${id}`, values) : api.post<Site>('/sites', { ...values, company_id: values.company_id || companyId }), id ? 'Site saved.' : 'Site added.', s => change('sites', l => (id ? l.map(x => (x.id === id ? s : x)) : [s, ...l])))}
+        onDelete={id => act(api.delete(`/sites/${id}`), 'Site deleted.', () => change('sites', l => l.filter(s => s.id !== id)))}
+        onNewCode={id => act(api.post<Site>(`/sites/${id}/new-code`), 'New code made. Post it at the site.', s => change('sites', l => l.map(x => (x.id === id ? s : x))))}
+        onMoveGuard={(id, siteId) => act(api.patch<Guard>(`/guards/${id}`, { current_site_id: siteId || null }), siteId ? 'Guard moved.' : 'Guard removed from the site.', g => patchGuard(id, g))} />;
+      case 'blacklisted': return <BlacklistManager guards={data.blacklist} incidents={incidents} disciplinaryCodes={data.codes} companies={data.companies} canReinstate={role === 'super_admin'} onReinstateGuard={reinstate} />;
+      case 'registry': return <PersonnelRegistry profiles={data.profiles} guards={data.guards} companies={data.companies} sites={data.sites} currentUser={staffUser} onViewGuardAudit={openGuard} onGuardChanged={patchGuard} onBlacklist={blacklist}
+        onUpdateStaff={(id, u) => { change('profiles', l => ((u as any).deleted ? l.filter(p => p.id !== id) : l.map(p => (p.id === id ? { ...p, ...u } : p)))); if ((u as any).deleted) load(['sites', 'guards']); }}
+        onAddStaff={p => change('profiles', l => [p as Profile, ...l])} onOpenIntakeEditor={g => { setIntakeGuard(g); setTab('intake-edit'); }} />;
+      case 'companies': return <CompanyRegistry companies={data.companies} profiles={data.profiles} guards={data.guards} incidents={incidents} onAddCompany={c => change('companies', l => [c as Company, ...l])} onAddStaff={p => change('profiles', l => [p as Profile, ...l])}
+        onUpdateCompany={(id, u) => change('companies', l => l.map(c => (c.id === id ? { ...c, ...u } : c)))}
+        onToggleActive={id => { const c = data.companies.find(x => x.id === id); if (c) act(api.patch<Company>(`/companies/${id}`, { is_active: !c.is_active }), c.is_active ? 'Company suspended. Its people cannot sign in.' : 'Company active again.', n => change('companies', l => l.map(x => (x.id === id ? n : x)))); }} />;
+      case 'architecture': return <ArchitectureOverview />;
+      case 'erd-view': return <ERDView />;
+      case 'sql-schema': return <SqlSchema />;
+      default: return null;
     }
   };
-
-  useEffect(() => {
-    if (!user) return;
-    const isActiveGuard = isGuard && (String(((user as any)?.status) || '').toLowerCase() === 'active');
-    const roleText = (user && ('role' in user)) ? String((user as any)?.role || '').toLowerCase() : '';
-    const isApplicantRole = roleText === 'applicant';
-    const allowedApplicantTabs = new Set(['application-status', 'profile-update', 'notice-board']);
-    const isGuardDashboardTab = new Set(['overview', 'operations', 'support']).has(activeTab);
-    if (isApplicantRole && isGuardDashboardTab) {
-      setActiveTab('application-status');
-      return;
-    }
-    if (isGuard && !isActiveGuard && isGuardDashboardTab) {
-      setActiveTab('application-status');
-    }
-  }, [user, isGuard, activeTab]);
-
-  const handleLogout = async () => {
-    try {
-      localStorage.removeItem('amini_auth_token');
-      localStorage.removeItem('amini_user');
-    } catch { }
-    setUser(null);
-    setActiveTab('overview');
-  };
-
-  const handlePublicApply = (newGuard: Guard) => {
-    const existing = guards.find(g => g.nida_number === newGuard.nida_number);
-    if (existing && String((existing as any)?.status || '').toLowerCase() === 'blacklisted') {
-      alert(`Access Denied: Blacklisted.`);
-      return;
-    }
-    setGuards(prev => deduplicateByField([...prev, newGuard], 'id'));
-    handleLogin(newGuard);
-  };
-
-  const handleIntakeComplete = async (newGuard: Guard, isApplicantFlow = false) => {
-    if (isApplicantFlow) {
-      try {
-        const targetId = newGuard?.id || (user as Profile)?.id;
-        const { id, created_at, updated_at, performance_score, ...rest } = newGuard as any;
-        const result = await api.patch(`/guards/${targetId}`, {
-          ...rest,
-          status: 'submitted_application',
-          company_id: null
-        });
-        const data = result.data as Guard | undefined;
-        if (data && data.id) {
-          setGuards(prev => deduplicateByField(prev.map(g => (g?.id === data.id) ? { ...g, ...data } : g) as Guard[], 'id'));
-          localStorage.removeItem('pending_guard_account');
-          console.log('🚀 DB Save Success:', data);
-          (window as any).showNotification?.('success', 'Hongera! Usajili wako umepokelewa na System HR. Utapata taarifa hapa hapa kwenye Dashboard yako pindi utakapohakikiwa na kuwekwa kwenye Marketplace kwa ajili ya kuajiriwa na kampuni za ulinzi. Kaa tayari!');
-          setTimeout(() => setActiveTab('application-status'), 100);
-        } else {
-          (window as any).showNotification?.('error', 'Failed to update status. Please retry.');
-          return;
-        }
-      } catch (e) {
-        (window as any).showNotification?.('error', 'Network error: unable to submit.');
-        return;
-      }
-    } else {
-      try {
-        const payload = {
-          ...newGuard,
-          company_id: userCompanyId,
-          status: 'interviewing',
-          dossier_data: { ...(newGuard as any)?.dossier_data, interview_source: 'company_hr' }
-        } as Partial<Guard>;
-        const result = await api.post('/guards', payload);
-        const data = result.data as Guard | undefined;
-        if (data) {
-          setGuards(prev => deduplicateByField([...prev, data], 'id'));
-          (window as any).showNotification?.('success', 'Applicant registered and interview locked.');
-        } else {
-          setGuards(prev => deduplicateByField([...prev, { ...payload, id: `g-${Date.now()}` } as Guard], 'id'));
-          (window as any).showNotification?.('warning', 'Offline: personnel saved locally.');
-        }
-      } catch (e) {
-        setGuards(prev => deduplicateByField([...prev, { ...newGuard, company_id: userCompanyId, id: `g-${Date.now()}` } as Guard], 'id'));
-        (window as any).showNotification?.('warning', 'Error: applicant saved locally (interview lock).');
-      }
-    }
-  };
-
-  const handleLockGuard = async (guardId: string, companyId: string, notes: string, schedule?: { date: string; location: string }) => {
-    try {
-      const g = guards.find(x => x.id === guardId);
-      const sc = Number((g as any)?.performance_score ?? 100);
-      if (!Number.isNaN(sc) && sc < 5) {
-        (window as any).showNotification?.('error', 'Blocked: Guard is blacklisted (score < 5).');
-        return;
-      }
-    } catch { }
-    try {
-      const result = await api.patch(`/guards/${guardId}`, {
-        status: 'interviewing',
-        company_id: companyId,
-        dossier_data: { interviewer_notes: notes, interview_schedule: schedule || null, interview_source: isSystemHR ? 'sys_hr' : 'company_hr', interview_locked_at: new Date().toISOString() }
-      });
-      const data = result.data as any;
-      if (!data) {
-        setGuards(prev => prev.map(g => {
-          if (g.id === guardId) {
-            return {
-              ...g,
-              status: 'interviewing',
-              company_id: companyId,
-              dossier_data: { ...g.dossier_data, interviewer_notes: notes, interview_schedule: schedule || null, interview_source: isSystemHR ? 'sys_hr' : 'company_hr' }
-            };
-          }
-          return g;
-        }));
-        (window as any).showNotification?.('warning', 'Offline: lock saved locally.');
-      } else {
-        setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...data } : g));
-        (window as any).showNotification?.('success', 'Applicant locked for interview.');
-      }
-    } catch (e) {
-      setGuards(prev => prev.map(g => {
-        if (g.id === guardId) {
-          return {
-            ...g,
-            status: 'interviewing',
-            company_id: companyId,
-            dossier_data: { ...g.dossier_data, interviewer_notes: notes, interview_schedule: schedule || null, interview_source: isSystemHR ? 'sys_hr' : 'company_hr', interview_locked_at: new Date().toISOString() }
-          };
-        }
-        return g;
-      }));
-      (window as any).showNotification?.('warning', 'Error: lock saved locally.');
-    }
-  };
-
-  const handleFinalizeVetting = async (guardId: string, result: 'pass' | 'fail' | 'blacklisted', terms?: any, reason?: string): Promise<boolean> => {
-    try {
-      try {
-        const g = guards.find(x => x.id === guardId);
-        const sc = Number((g as any)?.performance_score ?? 100);
-        if (!Number.isNaN(sc) && sc < 5) {
-          (window as any).showNotification?.('error', 'Blocked: Guard is blacklisted (score < 5).');
-          return false;
-        }
-      } catch { }
-      if (result === 'pass' && terms) {
-        const supervisorId = terms.supervisorId || null;
-        const siteId = terms.siteId || null;
-        if (!siteId || !supervisorId) {
-          (window as any).showNotification?.('error', 'Active requires Site and Supervisor');
-          return false;
-        }
-        const computedCompanyId = dbCompanyId || userCompanyId || null;
-        const updatePayload: any = {
-          status: 'active',
-          agreed_salary: Number(terms.salary),
-          contract_start_date: terms.startDate || null,
-          contract_end_date: terms.endDate || null,
-          employment_contract_url: terms.contractUrl || null,
-          current_site_id: siteId,
-          assigned_supervisor_id: supervisorId,
-          deployment_date: terms.startDate || new Date().toISOString()
-        };
-        if (computedCompanyId) {
-          updatePayload.company_id = computedCompanyId;
-        }
-        const result = await api.patch(`/guards/${guardId}`, updatePayload);
-        if ((result as any)?.error) {
-          (window as any).showNotification?.('error', String((result as any).error || 'Hire failed'));
-          return false;
-        }
-        const data = result.data as any;
-        if (!data) {
-          (window as any).showNotification?.('error', 'Hire failed: No response from server');
-          return false;
-        } else {
-          setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...data } : g));
-        }
-        try {
-          await api.post('/interview-logs', {
-            guard_id: guardId,
-            company_id: (user as Profile)?.company_id || null,
-            outcome: 'passed',
-            interview_date: terms.interviewDate || null,
-            comments: { interview_notes: terms.interviewNotes || null },
-            score: null,
-            deployment_contract_url: terms.contractUrl || null,
-            created_at: new Date().toISOString()
-          });
-        } catch { }
-        (window as any).showNotification?.('success', 'Guard hired and activated.');
-        try {
-          setSelectedGuardForAudit(null);
-        } catch { }
-        return true;
-      } else if (result === 'blacklisted') {
-        const updatePayload = {
-          status: 'blacklisted',
-          dossier_data: { rejection_reason: reason }
-        };
-        const result = await api.patch(`/guards/${guardId}`, updatePayload);
-        const data = result.data as any;
-        if (!data) {
-          setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...updatePayload } : g));
-          (window as any).showNotification?.('warning', 'Offline: blacklisted saved locally.');
-        } else {
-          setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...data } : g));
-          (window as any).showNotification?.('success', 'Applicant blacklisted.');
-        }
-        return true;
-      } else {
-        const wantReinstate = String(reason || '').toLowerCase().includes('reinstate');
-        const updatePayload = wantReinstate ? {
-          status: 'marketplace',
-          company_id: null,
-          dossier_data: { admin_note: reason }
-        } : {
-          status: 'submitted_application',
-          company_id: null,
-          dossier_data: { rejection_reason: reason }
-        };
-        const result = await api.patch(`/guards/${guardId}`, updatePayload);
-        const data = result.data as any;
-        if (!data) {
-          setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...updatePayload } : g));
-          (window as any).showNotification?.('warning', wantReinstate ? 'Offline: reinstatement saved locally.' : 'Offline: returned to applicant.');
-        } else {
-          setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...data } : g));
-          (window as any).showNotification?.('success', wantReinstate ? 'Guard reinstated to Marketplace.' : 'Applicant returned to previous stage.');
-        }
-        return true;
-      }
-    } catch (e) {
-      console.error('Error finalizing vetting:', e);
-      return false;
-    }
-  };
-
-  const handleApproveToMarketplace = (guardId: string) => {
-    setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'marketplace', company_id: null } : g));
-  };
-  const handleRequestEditFromHR = (guardId: string, note: string) => {
-    setGuards(prev => prev.map(g => {
-      if (g.id !== guardId) return g;
-      const notes = [...(g.dossier_data?.hr_private_notes || []), { id: `hrn-${Date.now()}`, author_id: (user as Profile)?.id, note, created_at: new Date().toISOString() }];
-      return { ...g, status: 'draft', dossier_data: { ...(g.dossier_data || {}), allow_edit: true, hr_private_notes: notes } };
-    }));
-  };
-
-  const handleIssueKit = (guardId: string, items: any, sig: string) => {
-    setGuards(prev => prev.map(g => g.id === guardId ? { ...g, ...(g as any), status: 'active', performance_score: 100 } : g));
-  };
-
-  const handleReportIncident = async (guardId: string, report: Partial<IncidentReport>) => {
-    try {
-      await api.post('/disciplinary/records', {
-        guard_id: guardId,
-        description: report.notes || report.title || 'Incident',
-        incident_type: report.code || 'OTHER',
-        evidence_url: report.evidence_image_url,
-        penalty_points: report.severity === 'critical' ? 20 : report.severity === 'high' ? 15 : report.severity === 'medium' ? 10 : 5
-      });
-      // Re-fetch all real DB data so performance_score updates dynamically from the backend PostgreSQL Trigger
-      fetchRealData();
-    } catch (e) {
-      console.error('Failed to report incident', e);
-    }
-
-    if (report.severity === 'high' || report.severity === 'critical') {
-      (window as any).showNotification?.('error', 'High severity incident reported.');
-    }
-  };
-
-  const handleClockIn = async (guardId: string, siteId?: string) => {
-    const site = sites.find(s => s.id === (siteId || guards.find(g => g.id === guardId)?.current_site_id));
-    if (!site) return;
-    const log = {
-      id: `al-${Date.now()}`,
-      guard_id: guardId,
-      site_id: site.id,
-      checked_in_at: new Date().toISOString(),
-      status: 'present' as const
-    };
-    setAttendanceLogs(prev => [log, ...prev]);
-    try {
-      await api.post('/ops/attendance', log);
-    } catch (e) { }
-  };
-
-  const handleReinstate = (guardId: string) => {
-    setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'marketplace', company_id: undefined, performance_score: 100 } : g));
-  };
-
-  const handleShiftPersonnel = (personId: string, targetSiteId: string, type: 'guard' | 'supervisor') => {
-    if (type === 'guard') {
-      setGuards(prev => prev.map(g => g.id === personId ? { ...g, current_site_id: targetSiteId || undefined } : g));
-    } else {
-      setSites(prev => {
-        const cleanedSites = prev.map(site => site.supervisor_id === personId ? { ...site, supervisor_id: undefined } : site);
-        if (targetSiteId) {
-          return cleanedSites.map(site => site.id === targetSiteId ? { ...site, supervisor_id: personId } : site);
-        }
-        return cleanedSites;
-      });
-      setProfiles(prev => prev.map(p => p.id === personId ? { ...p, current_site_id: targetSiteId || undefined } : p));
-    }
-  };
-
-  const handleLeaveRequest = (type: 'short' | 'long', start: string, end: string, reason: string) => {
-    if (!isGuard) return;
-    const newReq: LeaveRequest = {
-      id: `lr-${Date.now()}`,
-      guard_id: (user as Guard).id,
-      type,
-      start_date: start,
-      end_date: end,
-      reason,
-      status: 'pending',
-      created_at: new Date().toISOString()
-    };
-    setLeaveRequests(prev => [newReq, ...prev]);
-  };
-
-  const handleUpdateLeave = (id: string, status: 'approved' | 'rejected') => {
-    setLeaveRequests(prev => prev.map(r => r.id === id ? { ...r, status } : r));
-  };
-
-  const handleAddPolicy = async (policy: DisciplinaryCode) => {
-    const payload = { ...policy, company_id: userCompanyId };
-    setDisciplinaryCodes(prev => [...prev, payload]);
-    try {
-      await api.post('/disciplinary-codes', payload);
-    } catch (e) { }
-  };
-
-  const handleUpdatePolicy = async (code: string, updates: Partial<DisciplinaryCode>) => {
-    setDisciplinaryCodes(prev => prev.map(c =>
-      (c.code === code) ? { ...c, ...updates, updated_at: new Date().toISOString() } : c
-    ));
-    try {
-      await api.patch('/disciplinary-codes/' + code, { ...updates, updated_at: new Date().toISOString() });
-    } catch (e) { }
-  };
-
-  const handleDeletePolicy = async (code: string) => {
-    setDisciplinaryCodes(prev => prev.filter(c => c.code !== code));
-    try {
-      await api.delete('/disciplinary-codes/' + code);
-    } catch (e) { }
-  };
-
-  const handleGuardReportProblem = (desc: string, evidence?: string) => {
-    if (!isGuard) return;
-    const [title, severity, notes] = String(desc).split(':::');
-    const payload: Partial<IncidentReport> = {
-      title: title || 'Incident',
-      severity: (severity as any) || 'low',
-      code: 'OTHER_REPORT',
-      notes: notes || desc,
-      evidence_url: evidence,
-      evidence_image_url: evidence,
-      reported_by: (user as Guard).full_name,
-      site_id: (user as Guard).current_site_id,
-      site_name: sites.find(s => s.id === (user as Guard).current_site_id)?.name
-    };
-    handleReportIncident((user as Guard).id, payload);
-  };
-
-  const handleAddCompany = (company: any) => {
-    const newCompany: Company = { is_active: true, created_at: new Date().toISOString(), ...company, id: company.id || `c-${Date.now()}` };
-    setCompanies(prev => [...prev, newCompany]);
-  };
-
-  const handleUpdateCompany = (id: string, updates: any) => {
-    setCompanies(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
-  };
-
-  const handleAddStaff = (staff: any) => {
-    const newStaff: Profile = { is_active: true, created_at: new Date().toISOString(), ...staff, id: staff.id || `p-${Date.now()}` };
-    setProfiles(prev => [...prev, newStaff]);
-  };
-
-  const handleToggleCompanyActive = (id: string) => {
-    setCompanies(prev => prev.map(c => c.id === id ? { ...c, is_active: !c.is_active } : c));
-  };
-
-  // --- Render ---
-
-  if (session && isInviteFlow) {
-    return (
-      <NotificationManager>
-        <div className="min-h-screen bg-background overflow-y-auto" style={{ scrollBehavior: 'smooth' }}>
-          <SetPassword />
-        </div>
-      </NotificationManager>
-    );
-  }
-
-  if (!user) {
-    if (showGuardApplication && window.innerWidth >= 1024) {
-      return (
-        <NotificationManager>
-          <div className="min-h-screen bg-background overflow-y-auto" style={{ scrollBehavior: 'smooth' }}>
-            <PublicApplication
-              onBack={() => setShowGuardApplication(false)}
-              onSubmit={(guard) => {
-                setShowGuardApplication(false);
-                handlePublicApply(guard);
-              }}
-            />
-          </div>
-        </NotificationManager>
-      );
-    }
-    return <Auth
-      onLogin={handleLogin}
-      onPublicSubmit={handlePublicApply}
-      guards={guards}
-      profiles={profiles}
-      onShowGuardApplication={() => setShowGuardApplication(true)}
-    />;
-  }
-
-  const guardSite = isGuard ? sites.find(s => s.id === (user as Guard).current_site_id) : undefined;
-  const guardSupervisor = isGuard ? profiles.find(p => p.id === (guardSite?.supervisor_id)) : undefined;
 
   return (
     <NotificationManager>
-      <Layout
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        userRole={userRole}
-        onLogout={handleLogout}
-        companyName={isGuard ? undefined : companies.find(c => c.id === userCompanyId)?.name}
-        currentUser={user}
-        unreadAlertsCount={unreadAlertsCount}
-        noticesPublicCount={filteredAnnouncements.length}
-        findItems={findItems}
-      >
-        {!isGuard && !isApplicant && (
-          <>
-            {activeTab === 'overview' && (
-              <Dashboard
-                guards={filteredGuards}
-                sites={filteredSites}
-                incidents={filteredIncidents}
-                disciplinaryCodes={disciplinaryCodes}
-                leaveRequests={filteredLeaveRequests}
-                profiles={profiles}
-                companies={companies}
-                redAlerts={redAlerts}
-                userRole={userRole}
-                loading={loading}
-                onOpenGuard={openGuard}
-                onNavigate={setActiveTab}
-                onBlacklist={async (guardId) => {
-                  const res = await api.patch('/guards/' + guardId, { status: 'blacklisted' });
-                  if (res.error) {
-                    (window as any).showNotification?.('error', `Not blacklisted: ${res.error}`);
-                    return;
-                  }
-                  setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'blacklisted', current_site_id: null, assigned_supervisor_id: null } as any : g));
-                  setRedAlerts(prev => prev.filter(x => x.guard_id !== guardId));
-                  (window as any).showNotification?.('success', 'Guard blacklisted.');
-                }}
-              />
-            )}
-
-            {activeTab === 'intake' && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.REG_OFFICER) && (
-              <IntakeManager
-                guards={guards}
-                userRole={userRole}
-                onComplete={handleIntakeComplete}
-                sites={filteredSites}
-                profiles={profiles}
-                companies={companies}
-                incidents={filteredIncidents}
-                disciplinaryCodes={filteredDisciplinaryCodes}
-                onLock={handleLockGuard}
-                onFinalize={handleFinalizeVetting}
-                currentUser={user as Profile}
-              />
-            )}
-
-            {activeTab === 'wait-approval' && (isSystemHR) && (
-              <WaitForApproval
-                guards={filteredGuards}
-                currentUser={user as Profile}
-                onOpenDossier={async (g) => {
-                  try {
-                    const res = await api.get(`/guards/${g.id}`);
-                    const fresh = (res && res.data) ? (res.data as Guard) : g;
-                    setSelectedGuardForAudit(fresh);
-                  } catch {
-                    setSelectedGuardForAudit(g);
-                  }
-                }}
-                onApproved={handleApproveToMarketplace}
-                onRequestedEdit={handleRequestEditFromHR}
-                computeReadiness={computeReadiness}
-              />
-            )}
-
-            {activeTab === 'vetting' && (isSystemHR || userRole === UserRole.SUPER_ADMIN || userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN) && (
-              <VettingWorkflow
-                guards={filteredGuards}
-                sites={filteredSites}
-                profiles={profiles}
-                companies={companies}
-                incidents={filteredIncidents}
-                disciplinaryCodes={filteredDisciplinaryCodes}
-                onLock={handleLockGuard}
-                onFinalize={handleFinalizeVetting}
-                currentUser={user as Profile}
-                resubmitRequests={resubmitRequests as any}
-                onResubmitDecision={async (requestId, guardId, decision) => {
-                  try {
-                    const { data, error } = await guardService.updateResubmitRequest(requestId, decision);
-                    if (error) {
-                      setResubmitRequests(prev => prev.map(r => r.id === requestId ? { ...r, status: decision } : r));
-                      if (decision === 'approved') {
-                        setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'draft' } : g));
-                      }
-                      (window as any).showNotification?.('warning', 'Offline: decision saved locally.');
-                    } else {
-                      setResubmitRequests(prev => prev.map(r => r.id === requestId ? { ...r, ...data } : r));
-                      if (decision === 'approved') {
-                        setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'draft' } : g));
-                      }
-                      (window as any).showNotification?.('success', `Request ${decision}.`);
-                    }
-                  } catch (e) {
-                    setResubmitRequests(prev => prev.map(r => r.id === requestId ? { ...r, status: decision } : r));
-                    if (decision === 'approved') {
-                      setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'draft' } : g));
-                    }
-                    (window as any).showNotification?.('warning', 'Error: decision saved locally.');
-                  }
-                }}
-              />
-            )}
-
-            {activeTab === 'interview-report' && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN || userRole === UserRole.REG_OFFICER) && (
-              <InterviewReport guards={filteredGuards} companyId={userCompanyId} />
-            )}
-
-            {activeTab === 'procurement' && (userRole === UserRole.PROCUREMENT || userRole === UserRole.COMPANY_ADMIN) && (
-              <ProcurementDashboard
-                guards={filteredGuards}
-                companyId={dbCompanyId}
-                equipment={equipment.filter(e => !e.company_id || e.company_id === dbCompanyId)}
-                onIssueKit={handleIssueKit}
-              />
-            )}
-            {activeTab === 'stock-in' && (userRole === UserRole.PROCUREMENT || userRole === UserRole.COMPANY_ADMIN) && (
-              <StockInPage companyId={userCompanyId as string} />
-            )}
-
-            {activeTab === 'operations' && (userRole === UserRole.SUPERVISOR || userRole === UserRole.COMPANY_ADMIN) && (
-              <OperationsEngine
-                guards={filteredGuards}
-                sites={filteredSites}
-                incidents={filteredIncidents}
-                onReportIncident={handleReportIncident}
-                onClockIn={handleClockIn}
-                disciplinaryCodes={filteredDisciplinaryCodes}
-                userName={currentUserName}
-                currentUser={user as Profile}
-                companies={companies}
-                profiles={profiles}
-              />
-            )}
-
-            {activeTab === 'roster' && (userRole === UserRole.SUPERVISOR || userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN) && (
-              <RosterManager
-                guards={filteredGuards}
-                sites={filteredSites}
-                currentUser={user as Profile}
-                userRole={userRole}
-              />
-            )}
-
-            {activeTab === 'tactical-monitor' && (userRole === UserRole.SUPERVISOR || userRole === UserRole.COMPANY_ADMIN) && (
-              <TacticalMonitor
-                sites={filteredSites}
-                guards={filteredGuards}
-                attendanceLogs={attendanceLogs}
-              />
-            )}
-
-            {activeTab === 'disciplinary' && userRole && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN) && (
-              <DisciplinaryManager
-                guards={filteredGuards}
-                profiles={profiles}
-                incidents={filteredIncidents}
-                disciplinaryCodes={filteredDisciplinaryCodes}
-                leaveRequests={filteredLeaveRequests}
-                sites={filteredSites}
-                onUpdateLeaveStatus={handleUpdateLeave}
-                onViewGuardAudit={async (g) => {
-                  try {
-                    const res = await api.get(`/guards/${g.id}`);
-                    const fresh = (res && res.data) ? (res.data as Guard) : g;
-                    setSelectedGuardForAudit(fresh);
-                  } catch {
-                    setSelectedGuardForAudit(g);
-                  }
-                }}
-                onAddPolicy={handleAddPolicy}
-                onUpdatePolicy={handleUpdatePolicy}
-                onDeletePolicy={handleDeletePolicy}
-                onAfterSaveRecord={async (guardId: string, penaltyPoints: number) => {
-                  const codePts = Math.abs(penaltyPoints || 0);
-                  setGuards(prev => prev.map(g => {
-                    if (g.id === guardId) {
-                      const current = typeof g.performance_score === 'number' ? g.performance_score : (g.profile_score || 0);
-                      const next = Math.max(0, current - codePts);
-                      const nextStatus = (next <= 5) ? 'blacklisted' : (g as any).status;
-                      return { ...g, performance_score: next, status: nextStatus as any };
-                    }
-                    return g;
-                  }));
-                  try {
-                    const current = guards.find(g => g.id === guardId);
-                    const base = typeof current?.performance_score === 'number' ? current?.performance_score : (current?.profile_score || 0);
-                    const next = Math.max(0, (base || 0) - codePts);
-                    const patchPayload: any = { performance_score: next };
-                    if (next <= 5) patchPayload.status = 'blacklisted';
-                    await api.patch('/guards/' + guardId, patchPayload);
-                  } catch { }
-                }}
-              />
-            )}
-
-            {activeTab === 'sites' && (userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN) && (
-              <SiteManager
-                sites={filteredSites}
-                profiles={profiles}
-                guards={filteredGuards}
-                companies={companies}
-                userRole={userRole}
-                onAddSite={async (site) => {
-                  const newSite = {
-                    ...site,
-                    company_id: (site.company_id || userCompanyId) as string
-                  } as Site;
-                  try {
-                    const result = await api.post('/sites', {
-                      name: newSite.name,
-                      lat: newSite.lat,
-                      lng: newSite.lng,
-                      geofence_radius_meters: newSite.geofence_radius_meters,
-                      company_id: newSite.company_id,
-                      supervisor_id: newSite.supervisor_id || null
-                    });
-                    const data = result.data as Site;
-                    if (data) {
-                      setSites(prev => [data, ...prev]);
-                      (window as any).showNotification?.('success', 'Site created.');
-                    } else {
-                      setSites(prev => [{ ...newSite, id: `s-${Date.now()}` }, ...prev]);
-                      (window as any).showNotification?.('warning', 'Offline: site added locally.');
-                    }
-                  } catch (e) {
-                    setSites(prev => [{ ...newSite, id: `s-${Date.now()}` }, ...prev]);
-                    (window as any).showNotification?.('warning', 'Error: site added locally.');
-                  }
-                }}
-                onShiftPersonnel={handleShiftPersonnel}
-              />
-            )}
-
-            {activeTab === 'blacklisted' && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN || userRole === UserRole.SUPERVISOR) && (
-              <BlacklistManager
-                guards={blacklistedGuards}
-                incidents={filteredIncidents}
-                disciplinaryCodes={userRole === UserRole.SUPERVISOR ? disciplinaryCodes : filteredDisciplinaryCodes}
-                companies={companies}
-                userRole={userRole}
-                onReinstateGuard={handleReinstate}
-              />
-            )}
-
-            {activeTab === 'registry' && userRole && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN) && (
-              <PersonnelRegistry
-                profiles={profiles}
-                guards={guards}
-                companies={companies}
-                sites={sites}
-                onUpdateStaff={(id, updates) => setProfiles(prev => (updates as any).deleted ? prev.filter(p => p.id !== id) : prev.map(p => p.id === id ? { ...p, ...updates } : p))}
-                onGuardChanged={(id, updates) => setGuards(prev => updates === null ? prev.filter(g => g.id !== id) : prev.map(g => g.id === id ? { ...g, ...updates } : g))}
-                onAddStaff={handleAddStaff}
-                onViewGuardAudit={openGuard}
-                currentUser={user as Profile}
-                onOpenIntakeEditor={(guard) => { setSelectedGuardForIntake(guard); setActiveTab('profile-update'); }}
-              />
-            )}
-
-            {activeTab === 'companies' && userRole === UserRole.SUPER_ADMIN && (
-              <CompanyRegistry
-                companies={companies}
-                profiles={profiles}
-                guards={guards}
-                incidents={incidents}
-                onAddCompany={handleAddCompany}
-                onUpdateCompany={handleUpdateCompany}
-                onAddStaff={handleAddStaff}
-                onToggleActive={handleToggleCompanyActive}
-              />
-            )}
-
-            {activeTab === 'architecture' && userRole === UserRole.SUPER_ADMIN && <ArchitectureOverview />}
-            {activeTab === 'erd-view' && userRole === UserRole.SUPER_ADMIN && <ERDView />}
-            {activeTab === 'sql-schema' && userRole === UserRole.SUPER_ADMIN && <CodeBlock code={AMINI_SQL_SCHEMA} />}
-          </>
-        )}
-
-        {!isGuard && isApplicant && (
-          <>
-            {activeTab === 'application-status' && (
-              <ApplicantDashboard
-                guard={
-                  (guards.find(g => g.id === (user as Profile).id || g.email === (user as Profile).email) as Guard) ||
-                  ({
-                    id: (user as Profile).id,
-                    full_name: (user as Profile).full_name,
-                    email: (user as Profile).email,
-                    status: 'draft'
-                  } as any)
-                }
-                userId={(user as Profile).id}
-                guardsCount={guards.length}
-                onRetry={async () => {
-                  try {
-                    const guardsRes = await guardService.getGuards();
-                    if (guardsRes.data) setGuards(guardsRes.data);
-                  } catch (e) { }
-                }}
-                onContinue={() => setActiveTab('profile-update')}
-                onRequestEdit={async (reason: string) => {
-                  try {
-                    const targetGuard = guards.find(g => g.id === (user as Profile).id || g.email === (user as Profile).email) || ({
-                      id: (user as Profile).id
-                    } as any);
-                    if (!targetGuard) return;
-                    const payload = {
-                      id: `rr-${Date.now()}`,
-                      guard_id: targetGuard.id,
-                      company_id: userCompanyId,
-                      reason,
-                      status: 'pending',
-                      created_at: new Date().toISOString(),
-                      updated_at: new Date().toISOString()
-                    };
-                    setResubmitRequests(prev => [payload, ...prev]);
-                    await api.post('/resubmit-requests', payload);
-                    (window as any).showNotification?.('success', 'Edit request submitted.');
-                  } catch (e) {
-                    (window as any).showNotification?.('warning', 'Error: request saved locally.');
-                  }
-                }}
-              />
-            )}
-            {activeTab === 'profile-update' && (
-              <IntakeManager
-                guards={guards}
-                userRole={userRole}
-                onComplete={handleIntakeComplete}
-                isApplicantFlow={true}
-                applicantData={
-                  (guards.find(g => g.id === (user as Profile).id || g.email === (user as Profile).email) as Guard) ||
-                  ({
-                    id: (user as Profile).id,
-                    full_name: (user as Profile).full_name,
-                    email: (user as Profile).email,
-                    status: 'draft'
-                  } as any)
-                }
-              />
-            )}
-          </>
-        )}
-
-        {isGuard && user && (
-          <>
-            {activeTab === 'overview' && (String((user as any)?.status || '').toLowerCase() === 'active') && (
-              <GuardProfile guard={user as Guard} />
-            )}
-            {activeTab === 'application-status' && (String((user as any)?.status || '').toLowerCase() !== 'active') && (
-              <ApplicantDashboard
-                guard={user as Guard}
-                onContinue={() => setActiveTab('profile-update')}
-                onRequestEdit={async (reason: string) => {
-                  try {
-                    const payload = {
-                      id: `rr-${Date.now()}`,
-                      guard_id: (user as Guard)?.id || '',
-                      company_id: userCompanyId,
-                      reason,
-                      status: 'pending',
-                      created_at: new Date().toISOString(),
-                      updated_at: new Date().toISOString()
-                    };
-                    setResubmitRequests(prev => [payload, ...prev]);
-                    await api.post('/resubmit-requests', payload);
-                    (window as any).showNotification?.('success', 'Edit request submitted.');
-                  } catch (e) {
-                    console.error('Error submitting request:', e);
-                    (window as any).showNotification?.('warning', 'Error: request saved locally.');
-                  }
-                }}
-              />
-            )}
-            {activeTab === 'profile-update' && (String((user as any)?.status || '').toLowerCase() !== 'active') && (
-              <IntakeManager guards={guards} userRole={userRole} onComplete={handleIntakeComplete} isApplicantFlow={true} applicantData={user as Guard} />
-            )}
-            {activeTab === 'operations' && (String((user as any)?.status || '').toLowerCase() === 'active') && (
-              <GuardOperations
-                guard={user as Guard}
-                site={guardSite}
-                supervisor={guardSupervisor}
-                announcements={filteredAnnouncements}
-                leaveRequests={filteredLeaveRequests.filter(r => r.guard_id === (user as Guard)?.id)}
-                onReportProblem={handleGuardReportProblem}
-                onRequestLeave={handleLeaveRequest}
-              />
-            )}
-            {activeTab === 'notice-board' && (String((user as any)?.status || '').toLowerCase() !== 'active') && (
-              <NoticeBoard guard={user as Guard} announcements={filteredAnnouncements} />
-            )}
-          </>
-        )}
-
-        {userRole && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.SUPER_ADMIN) && selectedGuardForIntake && activeTab === 'profile-update' && (
-          <IntakeManager
-            guards={guards}
-            userRole={userRole}
-            onComplete={handleIntakeComplete}
-            isApplicantFlow={true}
-            applicantData={selectedGuardForIntake}
-          />
-        )}
-
-        {selectedGuardForAudit && (
-          <ForensicDisclosure
-            guard={selectedGuardForAudit}
-            incidents={incidents}
-            disciplinaryCodes={disciplinaryCodes}
-            onClose={() => setSelectedGuardForAudit(null)}
-          />
-        )}
+      <Layout activeTab={tab} setActiveTab={t => { setIntakeGuard(null); setTab(t); }} userRole={userRole} currentUser={user} companyName={data.companies.find(c => c.id === companyId)?.name} unreadAlertsCount={alertCount} onAlerts={() => setTab(canOpen(role, 'control') && role !== 'super_admin' ? 'control' : 'overview')} findItems={findItems}
+        onLogout={() => { api.post('/auth/logout'); signOut(); }}>
+        {loadError && !isGuard && !isApplicant && <div role="alert" className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-900 flex flex-wrap items-center justify-between gap-3"><span>Some information did not load. {loadError}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => load()}>Try again</button></div>}
+        <Suspense fallback={<Loading />}>
+          {page()}
+          {openedGuard && <ForensicDisclosure guard={openedGuard} incidents={reports} disciplinaryCodes={data.codes} currentUser={user} onClose={() => setOpenedGuard(null)}
+            onTerminate={() => { setOpenedGuard(null); load(['guards', 'leave']); }} />}
+        </Suspense>
       </Layout>
     </NotificationManager>
   );
 };
-
+const RosterPage = lazy(() => import('./components/RosterManager'));
 export default App;

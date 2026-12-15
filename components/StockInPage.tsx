@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
-import { formatTZS, humanize, PageHeader } from './ui';
+import { formatTZS, humanize, notify, PageHeader } from './ui';
 import { DataTable, FilterBar, useDataFilter } from './ui/filters';
  
 type InventoryItem = {
@@ -27,7 +27,6 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
   const [rows, setRows] = useState<StockRow[]>([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
-  const [companyEquipmentNames, setCompanyEquipmentNames] = useState<string[]>([]);
   const storageKey = useMemo(() => `stock_in_rows:${companyId || 'anon'}`, [companyId]);
 
   useEffect(() => {
@@ -48,26 +47,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
     } catch {}
   }, [rows, storageKey]);
  
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const isUuid = !!companyId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId);
-        if (isUuid) {
-          const res = await api.get<InventoryItem[]>(`/inventory/items?company_id=${companyId}`);
-          setItems((res.data || []) as any);
-        } else {
-          const res = await api.get<InventoryItem[]>(`/inventory/items`);
-          setItems((res.data || []) as any);
-        }
-      } catch {
-        const res = await api.get<InventoryItem[]>(`/inventory/items`);
-        setItems((res.data || []) as any);
-      }
-    };
-    load();
-    return () => {};
-  }, [companyId, companyEquipmentNames]);
- 
+  useEffect(() => { api.get<InventoryItem[]>('/inventory/items').then(r => { if (r.data) setItems(r.data); else notify('error', r.error || 'Stock did not load.'); }); }, [companyId]);
   const grandTotal = useMemo(() => {
     return rows.reduce((sum, r) => sum + ((Number(r.qty) || 0) * (Number(r.unitCost) || 0)), 0);
   }, [rows]);
@@ -81,55 +61,19 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
   };
  
   const confirmStockIn = async () => {
-    console.log('🚀 Action Started: confirmStockIn');
-    console.log('Checking Company ID:', companyId);
-    if (!companyId) {
-      alert('System Error: Company ID is missing. Please refresh.');
-      console.error('❌ Validation Failed:', 'Missing companyId');
-      return;
-    }
-    const normalized = rows
-      .map(v => ({
-      ...v,
-        name: String(v.name || '').trim(),
-        qty: Number(v.qty) || 0,
-        unitCost: Number(String(v.unitCost).replace(/[^0-9.]/g, '')) || 0,
-        condition: String(v.condition || '').toLowerCase() as any
-      }))
-      .filter(v => v.name && v.qty > 0 && v.unitCost >= 0);
-    if (normalized.length === 0) {
-      const invalids = rows.map((r, idx) => {
-        const nameOk = String(r.name || '').trim() !== '';
-        const qtyOk = Number(r.qty) > 0;
-        const costOk = Number(String(r.unitCost).replace(/[^0-9.]/g, '')) >= 0;
-        return !nameOk || !qtyOk || !costOk ? `Row ${idx + 1}: ${!nameOk ? 'Missing name' : ''} ${!qtyOk ? 'Invalid qty' : ''} ${!costOk ? 'Invalid unit cost' : ''}`.trim() : null;
-      }).filter(Boolean).join(' • ');
-      setErrorMessage(invalids || 'No valid rows to process');
-      (window as any).showNotification?.('error', invalids || 'No valid rows');
-      try { alert(invalids || 'No valid rows'); } catch {}
-      console.warn('❌ Validation Failed:', invalids || 'No valid rows', { rows });
-      return;
-    }
-    console.log('📦 Payload:', { companyId, items: normalized });
+    const filled = rows.map((r, i) => ({ ...r, row: i + 1, name: String(r.name || '').trim(), qty: Number(r.qty), unitCost: Number(r.unitCost) || 0 })).filter(r => r.name || rows.length === 1);
+    const bad = filled.find(r => !r.name || !Number.isInteger(r.qty) || r.qty < 1 || r.unitCost < 0);
+    if (bad) return setErrorMessage(`Row ${bad.row}: ${!bad.name ? 'enter the item name' : bad.unitCost < 0 ? 'the cost cannot be below 0' : 'the quantity must be a whole number above 0'}.`);
     setIsSyncing(true);
-    try {
-      await api.post('/inventory/stock-in', { company_id: companyId, items: normalized });
-      const res = await api.get<InventoryItem[]>(`/inventory/items?company_id=${companyId}`);
-      setItems((res.data || []) as any);
-      setErrorMessage('');
-      (window as any).showNotification?.('success', 'Stock updated');
-    } catch (error) {
-      console.error('Error during inventory update', error);
-      setErrorMessage('Stock update failed');
-      (window as any).showNotification?.('error', 'Stock update failed');
-    }
+    const r = await api.post<{ items: InventoryItem[] }>('/inventory/stock-in', { items: filled.map(({ name, qty, unitCost, condition }) => ({ name, qty, unitCost, condition })) });
     setIsSyncing(false);
-    setRows([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {}
+    if (!r.data) return setErrorMessage(r.error || 'The delivery was not saved. Your rows are still here.');
+    const saved = new Map(r.data.items.map(i => [i.id, i]));
+    setItems(prev => [...prev.map(i => saved.get(i.id) || i), ...[...saved.values()].filter(i => !prev.some(p => p.id === i.id))]);
+    setErrorMessage(''); setRows([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
+    notify('success', 'Delivery saved to stock.');
   };
- 
+
   const f = useDataFilter<InventoryItem>(items, {
     id: 'stock-in',
     search: i => i.name,

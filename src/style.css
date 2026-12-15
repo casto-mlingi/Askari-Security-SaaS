@@ -12,9 +12,9 @@
   --color-secondary: #2171B5;
   --color-secondary-light: #5B9BD1;
   --color-secondary-dark: #17578A;
-  /* Navy: navigation and dark panels */
-  --color-ink: #10263D;
-  --color-ink-soft: #1B3A59;
+  /* Ocean blue: navigation and solid panels. Dark enough for white text. */
+  --color-ink: #17609E;
+  --color-ink-soft: #0F4C81;
   /* Hi-vis amber: "you are here" and attention. Use sparingly. */
   --color-hivis: #F5B700;
 
@@ -24,8 +24,8 @@
   --color-success: #0E8A5F;
   --color-warning: #B45309;
   --color-error: #C8332B;
-  --color-dark: #10263D;
-  --color-dark-light: #1B3A59;
+  --color-dark: #17578A;
+  --color-dark-light: #2171B5;
 
   --color-surface: #ffffff;
   --color-surface-secondary: #F5F8FB;
@@ -145,5 +145,6 @@
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } }
 
-/* Muted text on navy panels needs a lighter grey. Unlayered, so it wins over utilities. */
-:is(.bg-ink, .bg-slate-900, .bg-slate-950) :is(.text-slate-400, .text-slate-500, .text-slate-600):not(.bg-slate-100, .bg-slate-50, .bg-white, .bg-slate-100 *, .bg-slate-50 *, .bg-white *) { color: var(--color-slate-300); }
+/* Muted text on the blue panels needs a lighter tint. Unlayered, so it wins over utilities. */
+:is(.bg-ink, .bg-primary-dark, .ocean) :is(.text-slate-400, .text-slate-500, .text-slate-600, .text-slate-300):not(.bg-slate-100, .bg-slate-50, .bg-white, .bg-slate-100 *, .bg-slate-50 *, .bg-white *) { color: #E1EDF7; }
+.ocean { background: linear-gradient(180deg, #2171B5, #17578A); color: #fff; }

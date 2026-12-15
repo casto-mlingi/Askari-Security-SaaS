@@ -6,6 +6,7 @@ export enum UserRole {
   PROCUREMENT = 'procurement',
   SUPERVISOR = 'supervisor',
   SYSTEM_HR = 'system_hr',
+  CONTROL_ROOM = 'control_room',
   GUARD = 'guard',
   REG_OFFICER = 'reg_officer'
 }
@@ -33,6 +34,9 @@ export enum ApplicationStatus {
 export interface ApiResponse<T> {
   data?: T;
   error?: string;
+  /** Short reason from the server, for example "on_leave". */
+  code?: string;
+  status?: number;
   meta?: {
     total?: number;
     page?: number;
@@ -51,6 +55,7 @@ export interface Profile {
   full_name: string;
   role: UserRole;
   email: string;
+  phone?: string;
   company_id?: string; // Optional only for SUPER_ADMIN
   avatar_url?: string;
   current_site_id?: string;
@@ -89,6 +94,8 @@ export interface Site {
   geofence_radius_meters: number;
   company_id: string;
   supervisor_id?: string;
+  /** Posted at the site. Guards type it on USSD to prove they are there. */
+  check_in_code?: string;
   incident_count?: number; // Denormalized for display
   created_at: string;
   updated_at?: string;
@@ -133,6 +140,7 @@ export interface Guarantor {
   name: string;
   phone: string;
   relationship: string;
+  occupation?: string;
   guarantor_letter_url?: string;
   id_copy_url?: string;
   residence_letter_url?: string;
@@ -215,6 +223,10 @@ export interface Guard {
   security_level?: SecurityLevel;
   security_training?: SecurityTraining[];
   status: LifecycleStatus;
+  /** True for rows from the list. Open the guard to load documents, references and history. */
+  partial?: boolean;
+  guarantor_count?: number;
+  has_ussd_pin?: boolean;
   system_verification_status?: 'pending' | 'verified' | 'rejected';
   current_site_id?: string;
   assigned_supervisor_id?: string; // References Profile.id
@@ -258,6 +270,11 @@ export interface Guard {
   residence_lng?: number;
   is_armed: boolean;
   weapon_qualification?: string;
+  physical_address?: string;
+  emergency_contact?: string;
+  uniform_shirt_size?: string;
+  uniform_boot_size?: string;
+  documents_present?: string[];
   nssf_number?: string;
   bank_account_number?: string;
   experience_years?: number;
@@ -320,8 +337,12 @@ export interface AttendanceLog {
   id: string;
   guard_id: string;
   site_id: string;
-  supervisor_id: string; // References Profile.id
+  supervisor_id?: string;
   checked_in_at: string;
+  checked_out_at?: string | null;
+  method?: 'gps' | 'ussd' | 'manual';
+  guard_name?: string;
+  site_name?: string;
   lat: number;
   lng: number;
   distance_meters: number;
@@ -353,6 +374,7 @@ export interface IncidentReport {
   evidence_image_url?: string;
   severity?: 'low' | 'medium' | 'high' | 'critical';
   reported_by?: string;
+  is_site_report?: boolean;
   site_id?: string;
   site_name?: string;
   created_at: string;
@@ -362,6 +384,12 @@ export interface IncidentReport {
 
 export interface DisciplinaryRecord {
   id: string;
+  title?: string;
+  severity?: 'low' | 'medium' | 'high' | 'critical';
+  site_id?: string;
+  site_name?: string;
+  reported_by_name?: string;
+  is_site_report?: boolean;
   guard_id: string;
   company_id: string;
   formal_report: string;

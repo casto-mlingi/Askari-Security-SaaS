@@ -14,8 +14,8 @@ const log = (t, l) => t.one('INSERT INTO inventory_logs (id, action, company_id,
 const needCompany = (req, v) => companyFor(req, v) || fail(400, 'Choose a company.');
 
 inventory.get('/inventory/items', STORE, route(req => q('SELECT * FROM inventory_items WHERE ($1::uuid IS NULL OR company_id = $1) ORDER BY name', [companyFor(req, req.query.company_id)])));
-inventory.get('/inventory/custody', STORE, route(req => q('SELECT * FROM inventory_custody WHERE ($1::uuid IS NULL OR company_id = $1) ORDER BY issued_at DESC NULLS LAST', [companyFor(req, req.query.company_id)])));
-inventory.get('/inventory/logs', STORE, route(req => q('SELECT * FROM inventory_logs WHERE ($1::uuid IS NULL OR company_id = $1) ORDER BY created_at DESC LIMIT 10000', [companyFor(req, req.query.company_id)])));
+inventory.get('/inventory/custody', STORE, route(req => q('SELECT c.*, g.full_name AS guard_name FROM inventory_custody c LEFT JOIN guards g ON g.id = c.guard_id WHERE ($1::uuid IS NULL OR c.company_id = $1) ORDER BY c.issued_at DESC NULLS LAST', [companyFor(req, req.query.company_id)])));
+inventory.get('/inventory/logs', STORE, route(req => q('SELECT l.*, g.full_name AS guard_name FROM inventory_logs l LEFT JOIN guards g ON g.id = l.guard_id WHERE ($1::uuid IS NULL OR l.company_id = $1) ORDER BY l.created_at DESC LIMIT 10000', [companyFor(req, req.query.company_id)])));
 /** What the signed-in guard is holding and has returned. */
 inventory.get('/inventory/mine', allow('guard', 'applicant'), route(async req => {
   const [held, returned] = await Promise.all([

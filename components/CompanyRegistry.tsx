@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Company, UserRole, Profile, Guard, IncidentReport } from '../types';
 import { Plus } from 'lucide-react';
 import { api } from '../services/api';
-import { formatDate, humanize, Initial, Modal, PageHeader, StatStrip, StatusBadge, statusLabel, statusOf } from './ui';
+import { ConfirmModal, formatDate, humanize, Initial, Modal, PageHeader, StatStrip, StatusBadge, statusLabel, statusOf } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 const notify = (type: string, message: string) => (window as any).showNotification?.(type, message);
@@ -72,6 +72,7 @@ const CompanyRegistry: React.FC<CompanyRegistryProps> = ({
   }, [selectedCompanyId, profiles, guards, incidents]);
 
   // Create Company via Backend
+  const [suspending, setSuspending] = useState<Company | null>(null);
   const handleSubmitCompany = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -187,7 +188,7 @@ const CompanyRegistry: React.FC<CompanyRegistryProps> = ({
     { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: c => <div className="flex flex-wrap @min-[54rem]:flex-nowrap @min-[54rem]:justify-end gap-2">
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAdminModal(c)}>Add admin</button>
       <button type="button" className="btn btn-secondary btn-sm" onClick={e => openSettings(e, c)}>Edit</button>
-      <button type="button" className={`btn btn-ghost btn-sm ${c.is_active ? 'text-red-700!' : ''}`} onClick={() => onToggleActive(c.id)}>{c.is_active ? 'Suspend' : 'Activate'}</button>
+      <button type="button" className={`btn btn-ghost btn-sm ${c.is_active ? 'text-red-700!' : ''}`} onClick={() => (c.is_active ? setSuspending(c) : onToggleActive(c.id))}>{c.is_active ? 'Suspend' : 'Activate'}</button>
     </div> },
   ];
   const closeAdd = () => { setShowAdd(false); setName(''); setSlug(''); setEmail(''); };
@@ -222,6 +223,7 @@ const CompanyRegistry: React.FC<CompanyRegistryProps> = ({
         </Modal>
       )}
 
+      {suspending && <ConfirmModal title={`Suspend ${suspending.name}?`} body="Nobody from this company can sign in until you activate it again. Their data is kept." confirmLabel="Suspend company" onConfirm={() => onToggleActive(suspending.id)} onClose={() => setSuspending(null)} />}
       {showSettingsModal && (
         <Modal title="Edit company" onClose={closeSettings} footer={<><button type="button" className="btn btn-secondary" onClick={closeSettings}>Cancel</button><button type="submit" form="company-edit" className="btn btn-primary" disabled={isSyncing}>{isSyncing ? 'Saving' : 'Save changes'}</button></>}>
           <form id="company-edit" onSubmit={handleUpdateCompany} className="space-y-4">
@@ -244,7 +246,7 @@ const CompanyRegistry: React.FC<CompanyRegistryProps> = ({
           <form id="company-admin" onSubmit={handleProvisionAdmin} className="space-y-4">
             <label className="block"><span className="field-label">Full name</span><input required className="field" value={adminName} onChange={e => setAdminName(e.target.value)} /></label>
             <label className="block"><span className="field-label">Email</span><input required type="email" className="field" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} /></label>
-            <label className="block"><span className="field-label">First password</span><input required type="password" autoComplete="new-password" className="field" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} /></label>
+            <label className="block"><span className="field-label">First password, at least 8 characters</span><input required minLength={8} type="password" autoComplete="new-password" className="field" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} /></label>
           </form>
         </Modal>
       )}

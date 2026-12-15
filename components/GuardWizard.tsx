@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { EducationRecord, Guard, ApplicationStatus, UserRole, Guarantor, SecurityTraining, WorkExperience } from '../types';
 import FileUploader from './FileUploader';
-import { guardService } from '../services/guardService';
 import { api } from '../services/api';
+import { notify } from './ui';
 import { validateEducationRecords } from '../utils/validation';
 import { Plus, Trash2, Briefcase, FileCheck, Shield, FileText } from 'lucide-react';
 
@@ -93,7 +93,10 @@ const InputField: React.FC<{
 
 const STORAGE_KEY_PREFIX = 'amini_guard_wizard_draft_';
 
-export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initialData?: Partial<Guard>, onComplete: (guard: Guard, isApplicantFlow?: boolean) => void, isApplicantFlow?: boolean, isReadOnly?: boolean }> = ({ initialData, onComplete, isApplicantFlow = false, isReadOnly: readOnlyProp, userRole }) => {
+export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initialData?: Partial<Guard>, onComplete: (guard: Guard) => void, isApplicantFlow?: boolean, isReadOnly?: boolean }> = ({ initialData, onComplete, isApplicantFlow = false, isReadOnly: readOnlyProp, userRole }) => {
+  const isApplicant = String(userRole) === 'applicant';
+  /** HR opened an existing guard: save changes to that guard, and leave their status alone. */
+  const isEdit = !!initialData?.id && !isApplicant;
   const STORAGE_KEY = initialData?.id ? `${STORAGE_KEY_PREFIX}${initialData.id}` : STORAGE_KEY_PREFIX + 'new';
 
   const mapGuardToWizardData = (g: Partial<Guard>): WizardData => {
@@ -182,36 +185,15 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
 
 
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem('amini_pending_guard');
-      if (!raw || !isApplicantFlow) return;
-      const ap = JSON.parse(raw);
-      const matchesNida = !!initialData?.nida_number && !!ap.nida_number && String(initialData?.nida_number).replace(/\D/g, '') === String(ap.nida_number).replace(/\D/g, '');
-      const matchesName = !!initialData?.full_name && !!ap.full_name && String(initialData?.full_name).trim().toLowerCase() === String(ap.full_name).trim().toLowerCase();
-      if (matchesNida || matchesName) {
-        setFormData(prev => ({
-          ...prev,
-          full_name: prev.full_name || ap.full_name || '',
-          nida_number: prev.nida_number || ap.nida_number || ''
-        }));
-        localStorage.removeItem('amini_pending_guard');
-      }
-    } catch { }
-  }, [isApplicantFlow, initialData?.nida_number, initialData?.full_name]);
-
-  const [currentStep, setCurrentStep] = useState(1);
   const [formData, setFormData] = useState<WizardData>(initialFormState);
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitStep, setSubmitStep] = useState<string>('');
   const [isCheckingNida, setIsCheckingNida] = useState(false);
-  const [hasSubmitted, setHasSubmitted] = useState(false);
   const [profileScore, setProfileScore] = useState(0);
 
   const statusValue = ((initialData as any)?.status || '') as string;
-  const isLockedByStatus = !!statusValue && !['draft', 'improvement_required'].includes(String(statusValue).toLowerCase());
-  const isLocked = !!readOnlyProp || isLockedByStatus || hasSubmitted;
+  const isLockedByStatus = isApplicant && !(initialData as any)?.dossier_data?.allow_edit && !!statusValue && !['draft', 'improvement_required'].includes(String(statusValue).toLowerCase());
+  const isLocked = !!readOnlyProp || isLockedByStatus;
   const isReadOnly = isLocked;
 
   const safeMergeWizardData = (prev: WizardData, next: Partial<WizardData>): WizardData => {
@@ -268,34 +250,19 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
     return undefined;
   };
 
-  // Load draft from local storage on mount
+  // Start from what the server has. A form not yet registered starts from the draft kept on this device.
+  const [loaded, setLoaded] = useState(!initialData?.id);
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        setFormData(prev => ({ ...prev, ...parsed }));
-      } catch (e) {
-        console.error("Failed to load draft", e);
-      }
+    if (!initialData?.id) {
+      try { const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); if (saved) setFormData(prev => ({ ...prev, ...saved })); } catch { }
+      return;
     }
-  }, [STORAGE_KEY]);
-
-  // Re-hydrate from database on mount if an ID exists
-  useEffect(() => {
-    const run = async () => {
-      try {
-        const id = initialData?.id ? String(initialData.id) : null;
-        if (!id) return;
-        const res = await guardService.getGuardById(id);
-        if (res.data) {
-          const wd = mapGuardToWizardData(res.data);
-          setFormData(prev => safeMergeWizardData(prev, wd));
-          setSecurityTraining(Array.isArray((res.data as any).security_training) ? (res.data as any).security_training : []);
-        }
-      } catch { }
-    };
-    run();
+    api.get<Guard>(`/guards/${initialData.id}`).then(r => {
+      if (!r.data) return notify('error', r.error || 'The form did not load. Refresh the page.');
+      setFormData(prev => safeMergeWizardData(prev, mapGuardToWizardData(r.data!)));
+      setSecurityTraining(Array.isArray(r.data.security_training) ? r.data.security_training : []);
+      setLoaded(true);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData?.id]);
 
@@ -324,39 +291,25 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
   }, [formData]);
 
 
-  // Save draft on change
+  // Saved as they type: an applicant's form on the server, so they can finish on another phone; a new form on this device.
+  const [savedAt, setSavedAt] = useState('');
+  const changed = useRef(false);
+  const draftBody = () => ({ ...toPayload(), status: undefined });
+  const saveDraft = async (loud = false) => {
+    if (isApplicant) {
+      const r = await api.post<any>('/guards/me/draft', draftBody());
+      if (r.error) { if (loud) notify('error', `Not saved: ${r.error}`); return; }
+    } else { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(formData)); } catch { if (loud) notify('error', 'This device has no room to keep the draft.'); return; } }
+    setSavedAt(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+    if (loud) notify('success', isApplicant ? 'Saved. You can finish on any phone.' : 'Draft saved on this device.');
+  };
   useEffect(() => {
-    if (!initialData) {
-      const timeoutId = setTimeout(() => {
-        try {
-          const dataToSave = { ...formData };
-          const isHeavy = (s?: string) => s && s.length > 5000;
-
-          // Strip heavy Base64 strings to avoid localStorage limits
-          if (isHeavy(dataToSave.nida_front_url)) dataToSave.nida_front_url = '';
-          if (isHeavy(dataToSave.birth_cert_url)) dataToSave.birth_cert_url = '';
-          if (isHeavy(dataToSave.application_letter_url)) dataToSave.application_letter_url = '';
-          if (isHeavy(dataToSave.residence_letter_url)) dataToSave.residence_letter_url = '';
-          dataToSave.education_records = (dataToSave as any).education_records?.map((e: any) => ({
-            ...e, certificate_url: isHeavy(e.certificate_url) ? '' : e.certificate_url
-          })) || [];
-          dataToSave.guarantors = dataToSave.guarantors.map(g => ({
-            ...g,
-            guarantor_letter_url: isHeavy(g.guarantor_letter_url) ? '' : g.guarantor_letter_url,
-            id_copy_url: isHeavy((g as any).id_copy_url) ? '' : (g as any).id_copy_url,
-            residence_letter_url: isHeavy((g as any).residence_letter_url) ? '' : (g as any).residence_letter_url
-          }));
-
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave));
-        } catch (e) {
-          console.warn("LocalStorage quota exceeded, draft not saved.", e);
-        }
-      }, 1000);
-      return () => clearTimeout(timeoutId);
-    }
-  }, [formData, STORAGE_KEY, initialData]);
-
-
+    if (!loaded || isReadOnly || isEdit) return;
+    if (!changed.current) { changed.current = true; return; } // the first run is the form loading, not typing
+    const t = setTimeout(() => saveDraft(), isApplicant ? 2500 : 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData, securityTraining, loaded]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
@@ -414,8 +367,8 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
     
     setIsCheckingNida(true);
     try {
-      const check = await api.get<{ exists: boolean }>(`/guards/check-nida/${encodeURIComponent(nida)}`);
-      if (!check.error && check.data?.exists) {
+      const check = await api.get<{ exists: boolean }>(`/guards/check-nida/${encodeURIComponent(nida)}${isEdit ? `?except=${initialData!.id}` : ''}`);
+      if (check.data?.exists) {
         setErrors(prev => ({ ...prev, nida_number: 'Mlinzi mwenye NIDA hii tayari amesajiliwa' }));
       }
     } catch { }
@@ -505,23 +458,18 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
           newErrors[key] = val;
         }
       });
-      console.warn('EDU_VALIDATE', { records: formData.education_records, errors: eduErrors });
     } catch (e) {
-      console.warn('EDU_VALIDATE_ERROR', e);
     }
     // Next of Kin Validation Analysis
     if (!formData.next_of_kin_name) {
       newErrors.next_of_kin_name = 'This field is required.';
-      console.error("KIN_VALIDATION_FAILED: next_of_kin_name - This field is required.");
     }
     const kinPhErr = fieldError('next_of_kin_phone', formData.next_of_kin_phone);
     if (kinPhErr) {
       newErrors.next_of_kin_phone = kinPhErr;
-      console.error(`KIN_VALIDATION_FAILED: next_of_kin_phone - ${kinPhErr} (Status: ${formData.next_of_kin_phone ? 'Invalid' : 'Missing'})`);
     }
     if (!formData.next_of_kin_relationship) {
       newErrors.next_of_kin_relationship = 'This field is required.';
-      console.error(`KIN_VALIDATION_FAILED: next_of_kin_relationship - This field is required. (Type: ${formData.next_of_kin_relationship || 'None'})`);
     }
 
     if (!formData.physical_address) {
@@ -540,138 +488,41 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
     // Guarantor Validation Analysis
     if (formData.guarantors.length < 2) {
       newErrors.guarantors = 'At least 2 guarantors are required';
-      console.error(`GUARANTOR_VALIDATION_FAILED: count - Current: ${formData.guarantors.length}, Required: 2`);
     } else {
       formData.guarantors.forEach((g, idx) => {
         const checkField = (f: string, val: any, label: string) => {
           if (!val) {
             newErrors[`g_${f}_${idx}`] = 'This field is required.';
-            console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_${f} - ${label} is required.`);
           }
         };
 
         if (!g.name) {
           newErrors[`g_name_${idx}`] = 'This field is required.';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_name - Name is required.`);
         }
         if (!g.relationship) {
           newErrors[`g_rel_${idx}`] = 'This field is required.';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_rel - Relationship is required.`);
         }
 
         const hasLetter = g.guarantor_letter_url;
         if (!hasLetter) {
           newErrors[`g_guarantor_letter_${idx}`] = 'This field is required.';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_guarantor_letter - Letter is missing.`);
         }
         if (!(g as any)?.id_copy_url) {
           newErrors[`g_id_copy_${idx}`] = 'This field is required.';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_id_copy - ID Copy is missing.`);
         }
         if (!(g as any)?.residence_letter_url) {
           newErrors[`g_residence_letter_${idx}`] = 'This field is required.';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_residence_letter - Residence Letter is missing.`);
         }
 
         if (!g.phone || !isTZPhone(g.phone)) {
           newErrors[`g_phone_${idx}`] = 'Please enter a valid Tanzanian phone number (e.g., 0755123456).';
-          console.error(`GUARANTOR_VALIDATION_FAILED [Index: ${idx}]: g_phone - ${g.phone ? 'Format invalid' : 'Missing'}`);
         }
       });
     }
     return newErrors;
   };
 
-  const handleSave = async () => {
-    try {
-      const dataToSave = { ...formData };
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave)); } catch { }
-      (window as any).showNotification?.('success', 'Saved locally. Submit to create record.');
-    } catch (e) {
-      (window as any).showNotification?.('error', 'Failed to save changes.');
-    }
-  };
-
-  const getStepErrors = (step: number): ValidationErrors => {
-    if (isReadOnly) return {};
-    const newErrors: ValidationErrors = {};
-    if (step === 1) {
-      if (!formData.full_name) newErrors.full_name = 'This field is required.';
-      const nidErr = fieldError('nida_number', formData.nida_number);
-      if (nidErr) newErrors.nida_number = nidErr;
-      const phErr = fieldError('phone', formData.phone);
-      if (phErr) newErrors.phone = phErr;
-      if (!formData.dob) newErrors.dob = 'This field is required.';
-      if (!formData.gender) newErrors.gender = 'This field is required.';
-      if (formData.nssf_number && fieldError('nssf_number', formData.nssf_number)) newErrors.nssf_number = 'NSSF Number must contain digits only.';
-      if (formData.bank_account_number && fieldError('bank_account_number', formData.bank_account_number)) newErrors.bank_account_number = 'Bank Account must be digits only.';
-    }
-    if (step === 2) {
-      if (!formData.passport_photo_url) newErrors.passport_photo_url = 'This field is required.';
-      if (!formData.nida_front_url) newErrors.nida_front_url = 'This field is required.';
-      if (!formData.birth_cert_url) newErrors.birth_cert_url = 'This field is required.';
-      if (!formData.application_letter_url) newErrors.application_letter_url = 'This field is required.';
-      if (!formData.police_clearance_url) newErrors.police_clearance_url = 'This field is required.';
-      if (!formData.cv_url) newErrors.cv_url = 'This field is required.';
-      if (!formData.residence_letter_url) newErrors.residence_letter_url = 'This field is required.';
-    }
-    if (step === 3) {
-      // Education validation handled centrally; step check not required here
-    }
-    if (step === 4) {
-      if (!formData.next_of_kin_name) newErrors.next_of_kin_name = 'This field is required.';
-      const kinPhErr = fieldError('next_of_kin_phone', formData.next_of_kin_phone);
-      if (kinPhErr) newErrors.next_of_kin_phone = kinPhErr;
-      if (!formData.next_of_kin_relationship) newErrors.next_of_kin_relationship = 'This field is required.';
-      if (!formData.physical_address) newErrors.physical_address = 'This field is required.';
-      if (!formData.emergency_contact) newErrors.emergency_contact = 'This field is required.';
-      if (formData.guarantors.length < 2) {
-        newErrors.guarantors = 'At least 2 guarantors are required';
-      } else {
-        formData.guarantors.forEach((g, idx) => {
-          if (!g.name) newErrors[`g_name_${idx}`] = 'This field is required.';
-          if (!g.relationship) newErrors[`g_rel_${idx}`] = 'This field is required.';
-          if (!g.guarantor_letter_url) newErrors[`g_guarantor_letter_${idx}`] = 'This field is required.';
-          if (!(g as any)?.id_copy_url) newErrors[`g_id_copy_${idx}`] = 'This field is required.';
-          if (!(g as any)?.residence_letter_url) newErrors[`g_residence_letter_${idx}`] = 'This field is required.';
-          if (!g.phone || !isTZPhone(g.phone)) newErrors[`g_phone_${idx}`] = 'Please enter a valid Tanzanian phone number (e.g., 0755123456).';
-        });
-      }
-    }
-    return newErrors;
-  };
-
-  const validateStep = (step: number): boolean => {
-    if (isReadOnly) return true;
-    const newErrors = getStepErrors(step);
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleNext = () => {
-    const proceed = () => {
-      setCurrentStep(prev => prev + 1);
-      window.scrollTo(0, 0);
-    };
-    if (isReadOnly) {
-      proceed();
-      return;
-    }
-    const newErrors = getStepErrors(currentStep);
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length === 0) {
-      proceed();
-    } else {
-      const firstKey = Object.keys(newErrors)[0];
-      const el = document.getElementById(firstKey);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  };
-
-  const handleBack = () => {
-    setCurrentStep(prev => prev - 1);
-    window.scrollTo(0, 0);
-  };
+  const handleSave = () => saveDraft(true);
 
   // ------------------------------------------------------------------
   //  CORE LOGIC: THE SUBMIT FUNCTION
@@ -682,22 +533,9 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
       return;
     }
     if (isSubmitting) return;
-    const allErrors: ValidationErrors = getAllErrors();
-
-    // 1. Enhanced Validation Map Logging
-    console.warn("FULL_VALIDATION_MAP", {
-      timestamp: new Date().toISOString(),
-      errorCount: Object.keys(allErrors).length,
-      errors: allErrors,
-      formDataContext: {
-        nida: formData.nida_number,
-        full_name: formData.full_name,
-        step: currentStep,
-        guarantorCount: formData.guarantors.length,
-        eduCount: formData.education_records.length
-      }
-    });
-
+    let allErrors: ValidationErrors = getAllErrors();
+    // Correcting one detail of an existing guard should not need every document to be on file.
+    if (isEdit) allErrors = Object.fromEntries(Object.entries(allErrors).filter(([k]) => k === 'full_name' || (k === 'nida_number' && formData.nida_number !== initialData?.nida_number)));
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
       const firstKey = Object.keys(allErrors)[0];
@@ -726,193 +564,81 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
         return 'Tafadhali kamilisha taarifa zote zilizokosekana.';
       })();
       (window as any).showNotification?.('warning', friendly);
-      try { console.warn('SUBMIT_BLOCKED', { errors: allErrors, message: friendly }); } catch { }
       return;
     }
 
-    // 2. Auth Context Audit
-    const authToken = localStorage.getItem('amini_auth_token') || localStorage.getItem('token');
-    console.warn("AUTH_CONTEXT_CHECK:", {
-      tokenPresent: !!authToken,
-      tokenLength: authToken?.length,
-      // Attempt to peek at expiry if it's a JWT
-      tokenType: authToken?.startsWith('ey') ? 'JWT' : 'Unknown',
-      timestamp: new Date().toISOString()
-    });
-
     setIsSubmitting(true);
-    setSubmitStep('Verifying Data...');
-    try {
-      // 0. NIDA duplicate check (Final verification)
-      const nida = String(formData.nida_number || '').trim();
-      if (nida) {
-        setSubmitStep('Checking Duplicates...');
-        const check = await api.get<{ exists: boolean }>(`/guards/check-nida/${encodeURIComponent(nida)}`);
-        if (!check.error && check.data?.exists) {
-          (window as any).showNotification?.('warning', 'Mlinzi mwenye NIDA hii tayari amesajiliwa');
-          setIsSubmitting(false);
-          return;
-        }
-      }
-
-      setSubmitStep('Synchronizing Record...');
-      // 1. Separate core guard data from related arrays (guarantors, education)
-      // We must strip these arrays because 'guards' table doesn't have these columns.
-      const { guarantors, education_records, work_history, ...coreGuardData } = formData;
-      const eduForPayload = (Array.isArray(education_records) && education_records.length)
-        ? education_records
-        : (((formData as any).education_history || []) as any[]);
-
-      const ecRaw = String(coreGuardData.emergency_contact || '').trim();
-      const phoneMatch = ecRaw.match(/(\+?\d[\d\s\-]{6,})$/);
-      const emergency_contact_phone = phoneMatch ? phoneMatch[1].trim() : undefined;
-      const emergency_contact_name = ecRaw ? ecRaw.replace(phoneMatch?.[1] || '', '').replace(/[,\-]$/, '').trim() : undefined;
-      const guardPayload = {
-        ...coreGuardData,
-        status: isApplicantFlow ? 'pending_approval' : (userRole === UserRole.SUPER_ADMIN ? 'marketplace' : 'interviewing'),
-        profile_score: profileScore,
-        gender: coreGuardData.gender || undefined,
-        physical_address: coreGuardData.physical_address || undefined,
-        emergency_contact: coreGuardData.emergency_contact || undefined,
-        uniform_shirt_size: (coreGuardData as any).uniform_shirt_size || undefined,
-        uniform_boot_size: (coreGuardData as any).uniform_boot_size || undefined,
-        emergency_contact_name,
-        emergency_contact_phone,
-        previous_experience: coreGuardData.previous_experience || false,
-        previous_employer_letter_url: coreGuardData.previous_employer_letter_url || undefined,
-        kin_name: coreGuardData.next_of_kin_name || (initialData as any)?.kin_name || undefined,
-        kin_phone: coreGuardData.next_of_kin_phone || (initialData as any)?.kin_phone || undefined,
-        kin_relationship: coreGuardData.next_of_kin_relationship || (initialData as any)?.kin_relationship || undefined,
-        dossier_data: {
-          ...(initialData as any)?.dossier_data,
-          intake_locked: true,
-          intake_submitted_at: new Date().toISOString(),
-          allow_edit: false,
-          street: coreGuardData.street || (initialData as any)?.dossier_data?.street || '',
-          ward: coreGuardData.ward || (initialData as any)?.dossier_data?.ward || '',
-          district: coreGuardData.district || (initialData as any)?.dossier_data?.district || '',
-          uniform_shirt_size: (coreGuardData as any).uniform_shirt_size || (initialData as any)?.dossier_data?.uniform_shirt_size || '',
-          uniform_boot_size: (coreGuardData as any).uniform_boot_size || (initialData as any)?.dossier_data?.uniform_boot_size || '',
-        },
-        security_training: (securityTraining.length ? securityTraining : undefined),
-        ...((isApplicantFlow || userRole === UserRole.SUPER_ADMIN) ? { company_id: null } : {}),
-        // Ensure we don't accidentally send undefined for ID if it's new
-      };
-
-      const hasTokenSubmit = !!(localStorage.getItem('amini_auth_token') || localStorage.getItem('token'));
-      const createUrl = '/guards';
-      const payload: any = {
-        ...guardPayload,
-        education_records: (eduForPayload || []).map(e => ({
-          level: (e as any).level || null,
-          institution_name: (e as any).institution_name || null,
-          graduation_year: (e as any).year ? Number(String((e as any).year).replace(/[^0-9]/g, '').slice(0, 4)) : ((e as any).graduation_year ? Number(String((e as any).graduation_year).replace(/[^0-9]/g, '').slice(0, 4)) : null),
-          certificate_url: (e as any).certificate_url || (e as any).certificate_scan || null
-        })),
-        guarantors: (guarantors || []).map(g => ({
-          full_name: (g as any).name || (g as any).full_name || null,
-          occupation: (g as any).occupation || null,
-          phone: (g as any).phone || null,
-          relationship: (g as any).relationship || null,
-          id_copy_url: (g as any).id_copy_url || null,
-          guarantor_letter_url: (g as any).guarantor_letter_url || (g as any).intro_letter_url || null,
-          residence_letter_url: (g as any).residence_letter_url || null
-        })),
-        work_history: (work_history || []).map(wh => ({
-          company_name: wh.company_name || null,
-          role: wh.role || null,
-          start_date: wh.start_date || null,
-          end_date: wh.end_date || null,
-          recommendation_letter_url: wh.recommendation_letter_url || null
-        }))
-      };
-      try { console.log('FORM DATA:', JSON.parse(JSON.stringify(formData))); } catch { console.log('FORM DATA (stringify failed)'); }
-      try { console.log('FINAL PAYLOAD:', JSON.parse(JSON.stringify(payload))); } catch { console.log('FINAL PAYLOAD (stringify failed)'); }
-      const createResult = await api.post<Guard>(createUrl, payload);
-      if (createResult.error || !createResult.data) {
-        (window as any).showNotification?.('error', String(createResult.error || 'Registration failed'));
-        setIsSubmitting(false);
-        return;
-      }
-
-      // No follow-up GET/PATCH; success flow only
-      // Clear preview-related fields before redirect to avoid rendering broken links during transition
-      if (!isApplicantFlow) {
-        setFormData(prev => ({
-          ...prev,
-          passport_photo_url: '',
-          nida_front_url: '',
-          birth_cert_url: '',
-          application_letter_url: '',
-          residence_letter_url: '',
-          medical_report_url: '',
-          police_clearance_url: '',
-          cv_url: '',
-          previous_employer_letter_url: '',
-          work_history: []
-        } as any));
-      }
-      (window as any).showNotification?.('success', 'Mlinzi amesajiliwa kikamilifu');
-      setHasSubmitted(true);
-      // Hard reset full form state to avoid ghost IDs and carryover
-      try { localStorage.removeItem(STORAGE_KEY); } catch { }
-      if (!isApplicantFlow) {
-        setFormData({
-          full_name: '',
-          nida_number: '',
-          phone: '',
-          dob: '',
-          gender: '',
-          application_letter_url: '',
-          nida_front_url: '',
-          birth_cert_url: '',
-          medical_report_url: '',
-          police_clearance_url: '',
-          cv_url: '',
-          passport_photo_url: '',
-          guarantors: [],
-          next_of_kin_name: '',
-          next_of_kin_phone: '',
-          next_of_kin_relationship: '',
-          residence_letter_url: '',
-          education_records: [],
-          is_armed: false,
-          work_history: [],
-          residence_lat: undefined,
-          residence_lng: undefined,
-          bank_account_number: '',
-          previous_experience: false,
-          nssf_number: '',
-          previous_employer_letter_url: '',
-          physical_address: '',
-          street: '',
-          ward: '',
-          district: '',
-          emergency_contact: '',
-          uniform_shirt_size: '',
-          uniform_boot_size: ''
-        } as any);
-      }
-      // Optional: navigate back to dashboard after reset (uncomment when triage complete)
-      // try { window.location.href = '/'; } catch {}
-
-      if (isApplicantFlow) {
-        setTimeout(() => window.location.reload(), 1500);
-      } else {
-        setSecurityTraining([]);
-        setCurrentStep(1);
-      }
-
-      await Promise.resolve(onComplete(createResult.data as Guard, isApplicantFlow));
-
-    } catch (error: any) {
-      console.error("SUBMISSION_ERROR_CAUGHT:", error);
-      try { if (typeof window !== 'undefined') window.alert('SUBMISSION ERROR: ' + (error?.message || 'Unknown error occurred')); } catch { }
-      (window as any).showNotification?.('error', String(error?.message || 'Registration failed'));
-    } finally {
-      setIsSubmitting(false);
-    }
+    const r = isEdit ? await api.patch<Guard>(`/guards/${initialData!.id}`, toPayload()) : await api.post<Guard>('/guards', toPayload());
+    setIsSubmitting(false);
+    if (!r.data) return notify('error', r.error || 'Not saved. Your answers are still here.');
+    try { localStorage.removeItem(STORAGE_KEY); } catch { }
+    notify('success', isEdit ? `${r.data.full_name} is saved.` : isApplicant ? 'Hongera! Maombi yako yametumwa kwa HR.' : `${r.data.full_name} is registered and in your interview list.`);
+    if (!initialData?.id) { changed.current = false; setFormData(initialFormState); setSecurityTraining([]); setErrors({}); setSavedAt(''); window.scrollTo?.(0, 0); }
+    onComplete(r.data);
   };
+
+  /** Turns the form into what the server expects. */
+  function toPayload() {
+    const { guarantors, education_records, work_history, ...coreGuardData } = formData;
+    const eduForPayload = (Array.isArray(education_records) && education_records.length)
+      ? education_records
+      : (((formData as any).education_history || []) as any[]);
+
+    const ecRaw = String(coreGuardData.emergency_contact || '').trim();
+    const phoneMatch = ecRaw.match(/(\+?\d[\d\s\-]{6,})$/);
+    const emergency_contact_phone = phoneMatch ? phoneMatch[1].trim() : undefined;
+    const emergency_contact_name = ecRaw ? ecRaw.replace(phoneMatch?.[1] || '', '').replace(/[,\-]$/, '').trim() : undefined;
+    const guardPayload = {
+      ...coreGuardData,
+      profile_score: profileScore,
+      gender: coreGuardData.gender || undefined,
+      physical_address: coreGuardData.physical_address || undefined,
+      emergency_contact: coreGuardData.emergency_contact || undefined,
+      uniform_shirt_size: (coreGuardData as any).uniform_shirt_size || undefined,
+      uniform_boot_size: (coreGuardData as any).uniform_boot_size || undefined,
+      emergency_contact_name,
+      emergency_contact_phone,
+      previous_experience: coreGuardData.previous_experience || false,
+      previous_employer_letter_url: coreGuardData.previous_employer_letter_url || undefined,
+      kin_name: coreGuardData.next_of_kin_name || (initialData as any)?.kin_name || undefined,
+      kin_phone: coreGuardData.next_of_kin_phone || (initialData as any)?.kin_phone || undefined,
+      kin_relationship: coreGuardData.next_of_kin_relationship || (initialData as any)?.kin_relationship || undefined,
+      dossier_data: {
+        street: coreGuardData.street || (initialData as any)?.dossier_data?.street || '',
+        ward: coreGuardData.ward || (initialData as any)?.dossier_data?.ward || '',
+        district: coreGuardData.district || (initialData as any)?.dossier_data?.district || '',
+        uniform_shirt_size: (coreGuardData as any).uniform_shirt_size || (initialData as any)?.dossier_data?.uniform_shirt_size || '',
+        uniform_boot_size: (coreGuardData as any).uniform_boot_size || (initialData as any)?.dossier_data?.uniform_boot_size || '',
+      },
+      security_training: (securityTraining.length ? securityTraining : undefined),
+    };
+
+    return {
+      ...guardPayload,
+      education_records: (eduForPayload || []).map(e => ({
+        level: (e as any).level || null,
+        institution_name: (e as any).institution_name || null,
+        graduation_year: (e as any).year ? Number(String((e as any).year).replace(/[^0-9]/g, '').slice(0, 4)) : ((e as any).graduation_year ? Number(String((e as any).graduation_year).replace(/[^0-9]/g, '').slice(0, 4)) : null),
+        certificate_url: (e as any).certificate_url || (e as any).certificate_scan || null
+      })),
+      guarantors: (guarantors || []).map(g => ({
+        full_name: (g as any).name || (g as any).full_name || null,
+        occupation: (g as any).occupation || null,
+        phone: (g as any).phone || null,
+        relationship: (g as any).relationship || null,
+        id_copy_url: (g as any).id_copy_url || null,
+        guarantor_letter_url: (g as any).guarantor_letter_url || (g as any).intro_letter_url || null,
+        residence_letter_url: (g as any).residence_letter_url || null
+      })),
+      work_history: (work_history || []).map(wh => ({
+        company_name: wh.company_name || null,
+        role: wh.role || null,
+        start_date: wh.start_date || null,
+        end_date: wh.end_date || null,
+        recommendation_letter_url: wh.recommendation_letter_url || null
+      }))
+    };
+  }
 
   const addEducation = () => {
     setFormData(prev => ({
@@ -1004,29 +730,6 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
 
   return (
     <div className="relative">
-      {isSubmitting && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[2000] flex items-center justify-center animate-in fade-in duration-500">
-          <div className="bg-white p-6 rounded-2xl shadow-2xl border border-white/20 flex flex-col items-center max-w-sm w-full mx-4 text-center transform animate-in zoom-in-95 duration-500">
-            <div className="relative mb-5">
-               <div className="w-24 h-24 border border-slate-100 border-t-primary rounded-full animate-spin" />
-               <div className="absolute inset-0 flex items-center justify-center">
-                  <Shield className="w-10 h-10 text-primary animate-pulse" />
-               </div>
-            </div>
-            <h3 className="text-xl font-semibold text-slate-900 tracking-tight mb-2">Syncing Data</h3>
-            <p className="text-xs font-medium text-slate-500 mb-6">Security Node Linkage Active</p>
-            
-            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-4">
-               <div className="bg-primary h-full transition-all duration-700 ease-out" style={{ width: submitStep.includes('Synchroniz') ? '80%' : (submitStep.includes('Duplicate') ? '40%' : '15%') }} />
-            </div>
-            
-            <span className="text-xs font-semibold text-primary animate-pulse">
-              {submitStep}
-            </span>
-          </div>
-        </div>
-      )}
-
       <form
         id="intakeForm"
         className="bg-white rounded-2xl p-6 md:p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-500 relative overflow-hidden"
@@ -1391,91 +1094,13 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
         </div>
       </div>
 
-      <div className="flex gap-4 mt-5 pt-8 border-t border-slate-100">
-        <button
-          type="button"
-          onClick={() => {
-            setFormData({
-              full_name: '',
-              nida_number: '',
-              phone: '',
-              dob: '',
-              gender: '',
-              application_letter_url: '',
-              nida_front_url: '',
-              birth_cert_url: '',
-              medical_report_url: '',
-              police_clearance_url: '',
-              cv_url: '',
-              passport_photo_url: '',
-              guarantors: [],
-              next_of_kin_name: '',
-              next_of_kin_phone: '',
-              next_of_kin_relationship: '',
-              residence_letter_url: '',
-              education_records: [],
-              is_armed: false,
-              residence_lat: undefined,
-              residence_lng: undefined,
-              bank_account_number: '',
-              previous_experience: false,
-              nssf_number: '',
-              previous_employer_letter_url: '',
-              physical_address: '',
-              street: '',
-              ward: '',
-              district: '',
-              emergency_contact: '',
-              uniform_shirt_size: '',
-              uniform_boot_size: ''
-            } as any);
-            setErrors({});
-            try { localStorage.removeItem(STORAGE_KEY); } catch { }
-            (window as any).showNotification?.('success', 'Form cleared');
-          }}
-          className="px-5 py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200 transition-all"
-          disabled={isLocked}
-        >
-          Clear
-        </button>
-        <button
-          type="button"
-          onClick={handleSave}
-          className="px-5 py-2.5 bg-white border border-slate-200 text-slate-700 font-semibold text-sm rounded-lg hover:bg-slate-50 transition-all"
-          disabled={isLocked}
-        >
-          Save
-        </button>
-        {isLocked ? (
-          <div className="flex-grow py-4 bg-slate-50 text-slate-600 font-semibold text-xs rounded-2xl border border-slate-200 text-center">
-            Maombi yako yameshatumwa na yanahakikiwa.
-          </div>
-        ) : (
-          <button
-            type="submit"
-            onClick={handleSubmit}
-            disabled={isLocked || isSubmitting}
-            className="relative group flex-grow py-2.5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white font-semibold text-sm rounded-lg hover:from-primary hover:via-primary-dark hover:to-primary-light transition-all flex items-center justify-center gap-3 disabled:opacity-70 disabled:cursor-wait focus:outline-none focus:ring-2 focus:ring-primary/30"
-          >
-            {isSubmitting ? (
-              <>
-                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                Processing...
-              </>
-            ) : (
-              <>
-                Submit Application
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path d="M14 5l7 7m0 0l-7 7m7-7H3" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <div className="absolute inset-0 rounded-2xl opacity-0 group-active:opacity-20 bg-primary transition-opacity duration-150 pointer-events-none"></div>
-              </>
-            )}
-          </button>
-        )}
+      <div className="mt-6 pt-5 border-t border-slate-200 flex flex-wrap items-center gap-3">
+        {isLocked ? <p className="text-slate-700">Maombi yako yameshatumwa na yanahakikiwa.</p> : <>
+          <p role="status" className="grow text-slate-600">{savedAt ? `Saved at ${savedAt}` : isEdit ? 'Changes are saved when you press Save.' : 'Saved as you type.'}</p>
+          {!initialData?.id && <button type="button" className="btn btn-ghost" onClick={() => { if (window.confirm('Clear everything you have typed?')) { try { localStorage.removeItem(STORAGE_KEY); } catch { } changed.current = false; setFormData(initialFormState); setSecurityTraining([]); setErrors({}); setSavedAt(''); } }}>Clear form</button>}
+          {!isEdit && <button type="button" className="btn btn-secondary" onClick={handleSave}>Save draft</button>}
+          <button type="submit" disabled={isSubmitting} className="btn btn-primary min-h-11!">{isSubmitting ? 'Saving' : isEdit ? 'Save changes' : isApplicant ? 'Send my application' : 'Register guard'}</button>
+        </>}
       </div>
 
       </form>

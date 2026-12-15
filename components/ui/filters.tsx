@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react';
 import { cx, EmptyState, Modal } from './index';
+import { closeMatcher, matcher, prepare } from '../../utils/search';
 
 export interface Facet<T> {
   key: string;
@@ -33,6 +34,12 @@ const localDay = (v?: string | null) => {
   return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** Opens a list with a search or filter already set, for example from Find anything. */
+export function presetFilter(id: string, p: Partial<FilterState>) {
+  try { sessionStorage.setItem(`amini_filter:${id}`, JSON.stringify({ q: '', picked: {}, from: '', to: '', ...p })); } catch { }
+  window.dispatchEvent(new CustomEvent('amini:filter', { detail: { id, p } }));
+}
+
 export function useDataFilter<T>(rows: T[], config: FilterConfig<T>) {
   const storageKey = `amini_filter:${config.id}`;
   const first = config.sorts?.[0];
@@ -42,19 +49,28 @@ export function useDataFilter<T>(rows: T[], config: FilterConfig<T>) {
   });
   const [page, setPage] = useState(1);
   useEffect(() => { try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch { } }, [state, storageKey]);
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d.id === config.id) { setState(s => ({ ...s, q: '', picked: {}, from: '', to: '', ...d.p })); setPage(1); } };
+    window.addEventListener('amini:filter', on);
+    return () => window.removeEventListener('amini:filter', on);
+  }, [config.id]);
+  const q = useDeferredValue(state.q); // typing stays smooth while a long list catches up
   const patch = (p: Partial<FilterState>) => { setState(s => ({ ...s, ...p })); setPage(1); };
 
   const facets = config.facets || [];
   const result = useMemo(() => {
-    const words = fold(state.q).split(/\s+/).filter(Boolean);
-    const base = rows.filter(r => {
-      if (words.length) { const hay = fold(config.search(r) || ''); if (!words.every(w => hay.includes(w))) return false; }
-      if (config.date && (state.from || state.to)) {
-        const d = localDay(config.date.get(r));
-        if (!d || (state.from && d < state.from) || (state.to && d > state.to)) return false;
-      }
-      return true;
-    });
+    const inDates = (r: T) => {
+      if (!config.date || !(state.from || state.to)) return true;
+      const d = localDay(config.date.get(r));
+      return !!d && (!state.from || d >= state.from) && (!state.to || d <= state.to);
+    };
+    const exact = matcher(q);
+    const texts = exact ? rows.map(r => prepare(config.search(r))) : [];
+    let base = rows.filter((r, i) => (!exact || exact(texts[i])) && inDates(r)), close = false;
+    if (exact && !base.length) {
+      const near = closeMatcher(q);
+      if (near) { base = rows.filter((r, i) => near(texts[i]) && inDates(r)); close = base.length > 0; }
+    }
     const passes = (r: T, f: Facet<T>) => { const p = state.picked[f.key]; return !p?.length || values(f.get(r)).some(v => p.includes(v)); };
     const filtered = base.filter(r => facets.every(f => passes(r, f)));
     const options: Record<string, Array<{ value: string; label: string; count: number }>> = {};
@@ -75,9 +91,9 @@ export function useDataFilter<T>(rows: T[], config: FilterConfig<T>) {
       const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
       return state.desc ? -c : c;
     });
-    return { filtered, options };
+    return { filtered, options, close };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, state]);
+  }, [rows, state.picked, state.from, state.to, state.sort, state.desc, q]);
 
   const pages = Math.max(1, Math.ceil(result.filtered.length / state.size));
   const current = Math.min(page, pages);
@@ -85,7 +101,7 @@ export function useDataFilter<T>(rows: T[], config: FilterConfig<T>) {
   return {
     config, state, patch, facets, options: result.options, total: rows.length, filtered: result.filtered,
     rows: result.filtered.slice((current - 1) * state.size, current * state.size),
-    page: current, pages, setPage,
+    page: current, pages, setPage, close: result.close,
     activeCount: pickedCount + (state.from || state.to ? 1 : 0),
     isFiltered: !!state.q.trim() || pickedCount > 0 || !!state.from || !!state.to,
     toggle: (key: string, value: string) => {
@@ -221,6 +237,7 @@ export function FilterBar<T>({ f, placeholder, onExport, showSort, children }: {
         {chips.map(c => <button key={c.key} type="button" onClick={c.remove} aria-label={`Remove filter ${c.text}`} className="inline-flex items-center gap-1.5 min-h-8 pl-2.5 pr-2 rounded-md bg-blue-50 border border-blue-200 text-sm font-medium text-primary-dark hover:bg-blue-100">{c.text}<X className="w-3.5 h-3.5" /></button>)}
         <button type="button" className="btn btn-ghost btn-sm" onClick={f.clear}>Clear all</button>
       </div>}
+      {f.close && <p role="status" className="text-[15px] text-slate-700">Nothing is spelled “{f.state.q.trim()}”. Showing the closest names.</p>}
       {sheet && <Modal title="Filter and sort" onClose={() => setSheet(false)} footer={<>
         <button type="button" className="btn btn-secondary grow" onClick={f.clear}>Clear all</button>
         <button type="button" data-autofocus className="btn btn-primary grow" onClick={() => setSheet(false)}>Show {f.filtered.length}</button>

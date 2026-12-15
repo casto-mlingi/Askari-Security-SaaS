@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useState } from 'react';
 import { Guard } from '../types';
 import { api } from '../services/api';
-import { formatDate, Initial, PageHeader, StatStrip, StatusBadge, statusLabel } from './ui';
+import { formatDate, Initial, notify, PageHeader, StatStrip, StatusBadge, statusLabel } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 interface InterviewReportProps {
@@ -12,6 +12,8 @@ interface InterviewReportProps {
 type InterviewLog = {
   id?: string;
   guard_id: string;
+  guard_name?: string;
+  guard_nida?: string;
   company_id?: string;
   outcome: 'passed' | 'failed' | 'blacklisted' | string;
   rejection_reason?: string;
@@ -24,37 +26,20 @@ type InterviewLog = {
 
 const InterviewReport: React.FC<InterviewReportProps> = ({ guards, companyId }) => {
   const [logs, setLogs] = useState<InterviewLog[]>([]);
-  useEffect(() => {
-    let isMounted = true;
-    const fetchLogs = async () => {
-      try {
-        const path = companyId
-          ? `/api/interview-logs?company_id=${companyId}`
-          : '/api/interview-logs';
-        const result = await api.get<InterviewLog[]>(path);
-        if (isMounted) setLogs((result.data as InterviewLog[]) || []);
-      } catch (e) {
-        console.warn('Failed to fetch interview_logs — displaying empty list', e);
-        // Fail gracefully: dashboard must continue to load
-        if (isMounted) setLogs([]);
-      }
-    };
-    fetchLogs();
-    return () => { isMounted = false; };
-  }, [companyId]);
+  useEffect(() => { api.get<InterviewLog[]>('/interview-logs').then(r => { if (r.data) setLogs(r.data); else notify('error', r.error || 'Interviews did not load.'); }); }, [companyId]);
 
   const commentsOf = (l: InterviewLog): any => {
     try { return (typeof l.comments === 'string' ? JSON.parse(l.comments) : l.comments) || {}; } catch { return {}; }
   };
   const guardOf = (l: InterviewLog) => guards.find(g => g.id === l.guard_id);
-  const nameOf = (l: InterviewLog) => guardOf(l)?.full_name || 'Guard not in your list';
+  const nameOf = (l: InterviewLog) => l.guard_name || guardOf(l)?.full_name || 'Deleted guard';
   const notesOf = (l: InterviewLog) => l.interview_notes || commentsOf(l).interview_notes || '';
   const reasonOf = (l: InterviewLog) => (l.outcome === 'passed' ? '' : l.rejection_reason || commentsOf(l).rejection_reason || guardOf(l)?.dossier_data?.rejection_reason || '');
   const dateOf = (l: InterviewLog) => l.interview_date || l.created_at;
 
   const f = useDataFilter<InterviewLog>(logs, {
     id: 'interviews',
-    search: l => `${nameOf(l)} ${guardOf(l)?.nida_number || ''} ${notesOf(l)} ${reasonOf(l)}`,
+    search: l => `${nameOf(l)} ${l.guard_nida || ''} ${notesOf(l)} ${reasonOf(l)}`,
     facets: [
       { key: 'outcome', label: 'Outcome', get: l => l.outcome, format: statusLabel },
       { key: 'contract', label: 'Contract', get: l => (l.deployment_contract_url ? 'yes' : 'no'), format: v => (v === 'yes' ? 'Attached' : 'Not attached') },
@@ -69,7 +54,7 @@ const InterviewReport: React.FC<InterviewReportProps> = ({ guards, companyId }) 
   const passed = f.filtered.filter(l => l.outcome === 'passed').length;
   const failed = f.filtered.filter(l => l.outcome === 'failed').length;
   const columns: Column<InterviewLog>[] = [
-    { key: 'name', header: 'Applicant', sort: 'name', mobile: 'title', cell: l => <div className="flex items-center gap-3"><Initial name={nameOf(l)} /><div><p className="font-semibold">{nameOf(l)}</p>{guardOf(l)?.nida_number && <p className="text-sm text-slate-600 tabular-nums">{guardOf(l)!.nida_number}</p>}</div></div> },
+    { key: 'name', header: 'Applicant', sort: 'name', mobile: 'title', cell: l => <div className="flex items-center gap-3"><Initial name={nameOf(l)} /><div><p className="font-semibold">{nameOf(l)}</p>{l.guard_nida && <p className="text-sm text-slate-600 tabular-nums">{l.guard_nida}</p>}</div></div> },
     { key: 'outcome', header: 'Outcome', sort: 'outcome', cell: l => <StatusBadge status={l.outcome} /> },
     { key: 'date', header: 'Interviewed', sort: 'date', cell: l => formatDate(dateOf(l)) || 'No date' },
     { key: 'reason', header: 'Reason', cell: l => reasonOf(l) || <span className="text-slate-500">None given</span> },

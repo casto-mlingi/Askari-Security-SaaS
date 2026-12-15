@@ -4,6 +4,8 @@ import { X, ShieldAlert, FileText, UserCircle, Briefcase, BookOpen, AlertTriangl
 import { Guard, IncidentReport, DisciplinaryCode, Profile } from '../types';
 import { getPerfCategory } from '../utils/performance';
 import DocumentViewerDialog from './DocumentViewerDialog';
+import Logo from './Logo';
+import { api } from '../services/api';
 
 interface ForensicDisclosureProps {
   guard: Guard;
@@ -36,11 +38,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
     title: ''
   });
 
-  const openViewer = (url: string, title: string) => {
-    // Database contains ONLY filenames. Hardcode the prefix.
-    const fullUrl = `https://api.amini.co.tz/uploads/${url}`;
-    setViewer({ isOpen: true, url: fullUrl, title });
-  };
+  const openViewer = (url: string, title: string) => setViewer({ isOpen: true, url, title });
 
   const perf = getPerfCategory(guard.performance_score);
 
@@ -61,37 +59,11 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
     return (typeof score === 'number' && score <= 5) || status === 'blacklisted' || status === 'blacklist';
   }, [guard.performance_score, (guard as any)?.status]);
 
-  const canViewDocs = useMemo(() => {
-    try {
-      // Use currentUser prop if provided, otherwise fallback to localStorage
-      let u = currentUser;
-      if (!u) {
-        const raw = localStorage.getItem('amini_user') || '';
-        if (raw) u = JSON.parse(raw);
-      }
-
-      if (!u) return false;
-      const role = String(u?.role || '').toLowerCase();
-      const myCompanyId = String(u?.company_id || '');
-
-      // Super admins and system HR always have access
-      if (role === 'super_admin' || role === 'system_hr') return true;
-
-      // Check if it's the guard's own profile
-      const isSelfApplicant = role === 'applicant' && String(u?.id || '') === String(guard.id);
-      if (isSelfApplicant) return true;
-
-      // Check for same company access: company_admin, company_hr, hr_officer, supervisor, hr
-      const isSameCompany = myCompanyId && guard.company_id && String(myCompanyId) === String(guard.company_id);
-      const privilegedRoles = ['company_admin', 'company_hr', 'hr_officer', 'supervisor', 'hr'];
-      if (privilegedRoles.includes(role) && isSameCompany) return true;
-
-      // If the guard is neutral (no company_id), allow certain roles to view (initial vetting)
-      if (!guard.company_id && privilegedRoles.includes(role)) return true;
-
-      return false;
-    } catch { return false; }
-  }, [guard.company_id, guard.id]);
+  // The server only sends documents to people who may open them; this decides what to show instead.
+  const role = String(currentUser?.role || '').toLowerCase();
+  const sameCompany = !!guard.company_id && guard.company_id === currentUser?.company_id;
+  const canViewDocs = ['super_admin', 'system_hr'].includes(role) || currentUser?.id === guard.id || (sameCompany && ['company_admin', 'hr_officer', 'supervisor', 'reg_officer'].includes(role));
+  const canEndContract = guard.status === 'active' && (role === 'super_admin' || role === 'system_hr' || (sameCompany && ['company_admin', 'hr_officer'].includes(role)));
 
   const countFromGuardArr = Array.isArray((guard as any)?.incidents) ? ((guard as any).incidents.length || 0) : 0;
   const countFromProp = incidents.filter(i => i.guard_id === guard.id).length;
@@ -102,7 +74,6 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
     if (!terminationReason.trim()) return;
     setIsProcessingTermination(true);
     try {
-      const { api } = await import('../services/api');
       const res = await api.post(`/guards/${guard.id}/terminate`, { reason: terminationReason });
 
       if (res.error) {
@@ -112,11 +83,11 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
 
       setIsTerminating(false);
       setTerminationReason('');
-      (window as any).showNotification?.('success', 'Mkataba umesitishwa kwa ufanisi.');
+      const held = (res.data as any)?.items_still_held; (window as any).showNotification?.(held ? 'warning' : 'success', held ? `Contract ended. They still hold ${held} item${held === 1 ? '' : 's'} of equipment. Collect them.` : 'Contract ended.');
       onTerminate?.();
     } catch (err) {
       console.error('Termination failed:', err);
-      (window as any).showNotification?.('error', 'Kushindwa kusitisha mkataba. Tafadhali jaribu tena.');
+      (window as any).showNotification?.('error', 'The contract was not ended. Try again.');
     } finally {
       setIsProcessingTermination(false);
     }
@@ -134,7 +105,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
           leaveFrom="opacity-100"
           leaveTo="opacity-0"
         >
-          <div className="fixed inset-0 bg-[#0A192F]/80 backdrop-blur-sm" aria-hidden="true" />
+          <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm" aria-hidden="true" />
         </Transition.Child>
 
         <div className="fixed inset-0 overflow-y-auto">
@@ -151,11 +122,11 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
               <Dialog.Panel className="w-full max-w-5xl transform overflow-hidden rounded-2xl bg-[#F8FAFC] text-left align-middle shadow-2xl transition-all">
 
                 {/* Header Section */}
-                <div className="bg-[#0A192F] p-6 text-white relative flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="bg-primary-dark p-6 text-white relative flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-3 mb-2">
-                      <div className="w-8 h-8 rounded bg-white/20 flex items-center justify-center font-semibold">A</div>
-                      <span className="text-xs font-medium text-white">Askari Security Ecosystem</span>
+                      <Logo className="h-8 w-auto" />
+                      <span className="text-xs font-medium text-white">AMINI Security</span>
                     </div>
                     <Dialog.Title as="h2" className="text-2xl font-semibold tracking-tight text-white">
                       {guard.full_name}
@@ -181,7 +152,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                 </div>
 
                 {/* Tabs */}
-                <div className="bg-[#0A192F] border-t border-white/10 px-6 sm:px-5 flex gap-6">
+                <div className="bg-primary-dark border-t border-white/10 px-6 sm:px-5 flex gap-6">
                   <button
                     onClick={() => setActiveTab('forensic')}
                     className={`py-4 text-xs font-medium border-b-2 transition-colors ${activeTab === 'forensic' ? 'border-white text-white' : 'border-transparent text-white/60 hover:text-white'
@@ -197,13 +168,13 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                     Incident Report
                   </button>
 
-                  {guard.status === 'active' && canViewDocs && (
+                  {canEndContract && (
                     <button
                       onClick={() => setIsTerminating(true)}
                       className="my-auto ml-auto px-4 py-1.5 bg-red-600 text-white font-semibold text-sm rounded-lg hover:bg-red-700 transition-all flex items-center gap-2 border border-red-500/50"
                     >
                       <AlertTriangle className="w-3 h-3" />
-                      Terminate Contract
+                      End contract
                     </button>
                   )}
                 </div>
@@ -215,7 +186,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
 
                       {/* High Contrast Status Cards */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div className="p-6 bg-[#0A192F] rounded-xl shadow-md border border-white/20">
+                        <div className="p-6 bg-primary-dark rounded-xl shadow-md border border-white/20">
                           <div className="flex items-center gap-2 mb-3 text-white">
                             <ShieldAlert className="w-4 h-4" />
                             <p className="text-xs font-semibold text-white">Performance</p>
@@ -224,7 +195,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                           <p className="text-xs font-medium text-white mt-1 opacity-80">{perf.label}</p>
                         </div>
 
-                        <div className="p-6 bg-[#0A192F] rounded-xl shadow-md border border-white/20">
+                        <div className="p-6 bg-primary-dark rounded-xl shadow-md border border-white/20">
                           <div className="flex items-center gap-2 mb-3 text-white">
                             <AlertTriangle className="w-4 h-4" />
                             <p className="text-xs font-semibold text-white">Incidents</p>
@@ -233,7 +204,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                           <p className="text-xs font-medium text-white mt-1 opacity-80">Total Lifetime</p>
                         </div>
 
-                        <div className={`p-6 rounded-xl shadow-md border ${isBlacklisted ? 'bg-red-700 border-red-800' : 'bg-[#0A192F] border-white/20'
+                        <div className={`p-6 rounded-xl shadow-md border ${isBlacklisted ? 'bg-red-700 border-red-800' : 'bg-primary-dark border-white/20'
                           }`}>
                           <div className="flex items-center gap-2 mb-3 text-white">
                             <Briefcase className="w-4 h-4" />
@@ -250,10 +221,10 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                       {/* Personal Details */}
                       <section className="bg-white rounded-xl shadow-md border border-slate-200 p-6 md:p-6">
                         <div className="flex items-center gap-3 mb-6 border-b border-slate-100 pb-4">
-                          <div className="p-2 bg-[#0A192F]/5 rounded-lg text-[#0A192F]">
+                          <div className="p-2 bg-primary/10 rounded-lg text-slate-900">
                             <UserCircle className="w-5 h-5" />
                           </div>
-                          <h3 className="text-sm font-semibold text-[#0A192F]">Personal Details</h3>
+                          <h3 className="text-sm font-semibold text-slate-900">Personal Details</h3>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-y-8 gap-x-6">
                           <div>
@@ -286,10 +257,10 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                       {/* Dossier & Guarantors */}
                       <section className="bg-white rounded-xl shadow-md border border-slate-200 p-6 md:p-6">
                         <div className="flex items-center gap-3 mb-6 border-b border-slate-100 pb-4">
-                          <div className="p-2 bg-[#0A192F]/5 rounded-lg text-[#0A192F]">
+                          <div className="p-2 bg-primary/10 rounded-lg text-slate-900">
                             <Briefcase className="w-5 h-5" />
                           </div>
-                          <h3 className="text-sm font-semibold text-[#0A192F]">Dossier</h3>
+                          <h3 className="text-sm font-semibold text-slate-900">Dossier</h3>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-y-8 gap-x-6 mb-5">
                           <div>
@@ -354,10 +325,10 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                       {/* Education & Contacts */}
                       <section className="bg-white rounded-xl shadow-md border border-slate-200 p-6 md:p-6">
                         <div className="flex items-center gap-3 mb-6 border-b border-slate-100 pb-4">
-                          <div className="p-2 bg-[#0A192F]/5 rounded-lg text-[#0A192F]">
+                          <div className="p-2 bg-primary/10 rounded-lg text-slate-900">
                             <BookOpen className="w-5 h-5" />
                           </div>
-                          <h3 className="text-sm font-semibold text-[#0A192F]">Education</h3>
+                          <h3 className="text-sm font-semibold text-slate-900">Education</h3>
                         </div>
 
                         {Array.isArray(guard.education_history) && guard.education_history.length > 0 ? (
@@ -369,7 +340,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                   <p className="text-xs font-medium text-slate-500 mt-1">Completed: <span className="text-slate-700 font-medium">{edu.year}</span></p>
                                 </div>
                                 {edu.weapon_proficiency === 'pass' && (
-                                  <span className="text-xs font-medium bg-[#0A192F] text-white px-2.5 py-1 rounded-md">Armed Certified</span>
+                                  <span className="text-xs font-medium bg-primary-dark text-white px-2.5 py-1 rounded-md">Armed Certified</span>
                                 )}
                               </div>
                             ))}
@@ -382,10 +353,10 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                       {/* Work History */}
                       <section className="bg-white rounded-xl shadow-md border border-slate-200 p-6 md:p-6">
                         <div className="flex items-center gap-3 mb-6 border-b border-slate-100 pb-4">
-                          <div className="p-2 bg-[#0A192F]/5 rounded-lg text-[#0A192F]">
+                          <div className="p-2 bg-primary/10 rounded-lg text-slate-900">
                             <Briefcase className="w-5 h-5" />
                           </div>
-                          <h3 className="text-sm font-semibold text-[#0A192F]">Work History</h3>
+                          <h3 className="text-sm font-semibold text-slate-900">Work History</h3>
                         </div>
 
                         {Array.isArray(guard.work_history) && guard.work_history.length > 0 ? (
@@ -399,7 +370,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                 {wh.recommendation_letter_url && (
                                   <button
                                     onClick={() => openViewer(wh.recommendation_letter_url!, `Rec. Letter: ${wh.company_name}`)}
-                                    className="text-xs font-medium text-[#0A192F] hover:underline"
+                                    className="text-xs font-medium text-slate-900 hover:underline"
                                   >
                                     View Letter
                                   </button>
@@ -415,10 +386,10 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                       {/* Documents Section */}
                       <section className="bg-white rounded-xl shadow-md border border-slate-200 p-6 md:p-6">
                         <div className="flex items-center gap-3 mb-6 border-b border-slate-100 pb-4">
-                          <div className="p-2 bg-[#0A192F]/5 rounded-lg text-[#0A192F]">
+                          <div className="p-2 bg-primary/10 rounded-lg text-slate-900">
                             <FileText className="w-5 h-5" />
                           </div>
-                          <h3 className="text-sm font-semibold text-[#0A192F]">Documents</h3>
+                          <h3 className="text-sm font-semibold text-slate-900">Documents</h3>
                         </div>
 
                         {canViewDocs ? (
@@ -438,7 +409,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                 <span className="text-xs font-medium text-slate-700 truncate pr-4">{doc.label}</span>
                                 <button
                                   onClick={() => openViewer(doc.url!, doc.label)}
-                                  className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                  className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                 >
                                   View
                                 </button>
@@ -452,7 +423,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                     <span className="text-xs font-medium text-slate-700 truncate pr-4">{`Guarantor #${i + 1} Letter`}</span>
                                     <button
                                       onClick={() => openViewer(g.guarantor_letter_url!, `Guarantor #${i + 1} Letter`)}
-                                      className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                      className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                     >
                                       View
                                     </button>
@@ -463,7 +434,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                     <span className="text-xs font-medium text-slate-700 truncate pr-4">{`Guarantor #${i + 1} ID Copy`}</span>
                                     <button
                                       onClick={() => openViewer((g as any).id_copy_url, `Guarantor #${i + 1} ID Copy`)}
-                                      className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                      className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                     >
                                       View
                                     </button>
@@ -474,7 +445,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                     <span className="text-xs font-medium text-slate-700 truncate pr-4">{`Guarantor #${i + 1} Residence`}</span>
                                     <button
                                       onClick={() => openViewer((g as any).residence_letter_url, `Guarantor #${i + 1} Residence Letter`)}
-                                      className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                      className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                     >
                                       View
                                     </button>
@@ -488,7 +459,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                 <span className="text-xs font-medium text-slate-700 truncate pr-4">{`${edu.level?.replace('_', ' ')} Cert`}</span>
                                 <button
                                   onClick={() => openViewer(edu.certificate_url!, `${edu.level?.replace('_', ' ')} Cert`)}
-                                  className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                  className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                 >
                                   View
                                 </button>
@@ -500,7 +471,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
                                 <span className="text-xs font-medium text-slate-700 truncate pr-4">{`Rec. Letter: ${wh.company_name}`}</span>
                                 <button
                                   onClick={() => openViewer(wh.recommendation_letter_url!, `Rec. Letter: ${wh.company_name}`)}
-                                  className="text-xs font-medium text-[#0A192F] hover:underline whitespace-nowrap"
+                                  className="text-xs font-medium text-slate-900 hover:underline whitespace-nowrap"
                                 >
                                   View
                                 </button>
@@ -526,7 +497,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
 
                   {activeTab === 'incident' && (
                     <div className="space-y-4 animate-in fade-in duration-300">
-                      <h3 className="text-sm font-semibold text-[#0A192F] mb-6">Incident History</h3>
+                      <h3 className="text-sm font-semibold text-slate-900 mb-6">Incident History</h3>
                       {guardIncidents.map(i => {
                         const code = disciplinaryCodes.find(c => c.code === (i.incident_code || i.code));
                         return (
@@ -575,7 +546,7 @@ const ForensicDisclosure: React.FC<ForensicDisclosureProps> = ({ guard, incident
 
                 {/* Termination Confirmation Overlay */}
                 {isTerminating && (
-                  <div className="fixed inset-0 z-[10001] bg-[#0A192F]/95 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
+                  <div className="fixed inset-0 z-[10001] bg-primary-dark/95 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
                     <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-6 md:p-6 animate-in zoom-in duration-300">
                       <div className="flex items-center gap-4 mb-5 text-red-600">
                         <div className="w-12 h-12 rounded-2xl bg-red-50 flex items-center justify-center">
