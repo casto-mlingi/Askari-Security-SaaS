@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
+import { formatTZS, humanize, notify, PageHeader } from './ui';
+import { DataTable, FilterBar, useDataFilter } from './ui/filters';
  
 type InventoryItem = {
   id: string;
@@ -25,7 +27,6 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
   const [rows, setRows] = useState<StockRow[]>([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
-  const [companyEquipmentNames, setCompanyEquipmentNames] = useState<string[]>([]);
   const storageKey = useMemo(() => `stock_in_rows:${companyId || 'anon'}`, [companyId]);
 
   useEffect(() => {
@@ -46,26 +47,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
     } catch {}
   }, [rows, storageKey]);
  
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const isUuid = !!companyId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId);
-        if (isUuid) {
-          const res = await api.get<InventoryItem[]>(`/inventory/items?company_id=${companyId}`);
-          setItems((res.data || []) as any);
-        } else {
-          const res = await api.get<InventoryItem[]>(`/inventory/items`);
-          setItems((res.data || []) as any);
-        }
-      } catch {
-        const res = await api.get<InventoryItem[]>(`/inventory/items`);
-        setItems((res.data || []) as any);
-      }
-    };
-    load();
-    return () => {};
-  }, [companyId, companyEquipmentNames]);
- 
+  useEffect(() => { api.get<InventoryItem[]>('/inventory/items').then(r => { if (r.data) setItems(r.data); else notify('error', r.error || 'Stock did not load.'); }); }, [companyId]);
   const grandTotal = useMemo(() => {
     return rows.reduce((sum, r) => sum + ((Number(r.qty) || 0) * (Number(r.unitCost) || 0)), 0);
   }, [rows]);
@@ -79,102 +61,52 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
   };
  
   const confirmStockIn = async () => {
-    console.log('🚀 Action Started: confirmStockIn');
-    console.log('Checking Company ID:', companyId);
-    if (!companyId) {
-      alert('System Error: Company ID is missing. Please refresh.');
-      console.error('❌ Validation Failed:', 'Missing companyId');
-      return;
-    }
-    const normalized = rows
-      .map(v => ({
-      ...v,
-        name: String(v.name || '').trim(),
-        qty: Number(v.qty) || 0,
-        unitCost: Number(String(v.unitCost).replace(/[^0-9.]/g, '')) || 0,
-        condition: String(v.condition || '').toLowerCase() as any
-      }))
-      .filter(v => v.name && v.qty > 0 && v.unitCost >= 0);
-    if (normalized.length === 0) {
-      const invalids = rows.map((r, idx) => {
-        const nameOk = String(r.name || '').trim() !== '';
-        const qtyOk = Number(r.qty) > 0;
-        const costOk = Number(String(r.unitCost).replace(/[^0-9.]/g, '')) >= 0;
-        return !nameOk || !qtyOk || !costOk ? `Row ${idx + 1}: ${!nameOk ? 'Missing name' : ''} ${!qtyOk ? 'Invalid qty' : ''} ${!costOk ? 'Invalid unit cost' : ''}`.trim() : null;
-      }).filter(Boolean).join(' • ');
-      setErrorMessage(invalids || 'No valid rows to process');
-      (window as any).showNotification?.('error', invalids || 'No valid rows');
-      try { alert(invalids || 'No valid rows'); } catch {}
-      console.warn('❌ Validation Failed:', invalids || 'No valid rows', { rows });
-      return;
-    }
-    console.log('📦 Payload:', { companyId, items: normalized });
+    const filled = rows.map((r, i) => ({ ...r, row: i + 1, name: String(r.name || '').trim(), qty: Number(r.qty), unitCost: Number(r.unitCost) || 0 })).filter(r => r.name || rows.length === 1);
+    const bad = filled.find(r => !r.name || !Number.isInteger(r.qty) || r.qty < 1 || r.unitCost < 0);
+    if (bad) return setErrorMessage(`Row ${bad.row}: ${!bad.name ? 'enter the item name' : bad.unitCost < 0 ? 'the cost cannot be below 0' : 'the quantity must be a whole number above 0'}.`);
     setIsSyncing(true);
-    try {
-      await api.post('/inventory/stock-in', { company_id: companyId, items: normalized });
-      const res = await api.get<InventoryItem[]>(`/inventory/items?company_id=${companyId}`);
-      setItems((res.data || []) as any);
-      setErrorMessage('');
-      (window as any).showNotification?.('success', 'Stock updated');
-    } catch (error) {
-      console.error('Error during inventory update', error);
-      setErrorMessage('Stock update failed');
-      (window as any).showNotification?.('error', 'Stock update failed');
-    }
+    const r = await api.post<{ items: InventoryItem[] }>('/inventory/stock-in', { items: filled.map(({ name, qty, unitCost, condition }) => ({ name, qty, unitCost, condition })) });
     setIsSyncing(false);
-    setRows([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {}
+    if (!r.data) return setErrorMessage(r.error || 'The delivery was not saved. Your rows are still here.');
+    const saved = new Map(r.data.items.map(i => [i.id, i]));
+    setItems(prev => [...prev.map(i => saved.get(i.id) || i), ...[...saved.values()].filter(i => !prev.some(p => p.id === i.id))]);
+    setErrorMessage(''); setRows([{ name: '', qty: 1, unitCost: 0, condition: 'new' }]);
+    notify('success', 'Delivery saved to stock.');
   };
- 
+
+  const f = useDataFilter<InventoryItem>(items, {
+    id: 'stock-in',
+    search: i => i.name,
+    facets: [{ key: 'condition', label: 'Condition', get: i => i.condition || 'unknown', format: humanize }],
+    sorts: [{ key: 'name', label: 'Name', get: i => i.name }, { key: 'qty', label: 'In stock', get: i => Number(i.stock_quantity) }, { key: 'cost', label: 'Unit cost', get: i => Number(i.cost_per_unit), desc: true }],
+  });
+  const total = rows.reduce((n, r) => n + (Number(r.qty) || 0) * (Number(r.unitCost) || 0), 0);
+
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-24 animate-in fade-in duration-500">
-      <div className="bg-white p-6 md:p-10 rounded-[3rem] border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-        <div className="space-y-2">
-          <h2 className="text-2xl md:text-3xl font-black text-slate-900 uppercase tracking-tighter leading-none">Stock In</h2>
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">Add Items To Inventory</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="px-4 py-2 rounded-2xl bg-slate-100 border border-slate-200">
-            <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">Total</span>{' '}
-            <span className="text-lg font-black font-hud">{Intl.NumberFormat().format(grandTotal)}</span>
-          </div>
-          {errorMessage && (
-            <div className="px-4 py-2 rounded-2xl bg-red-50 border border-red-200">
-              <span className="text-[10px] font-black text-red-600 uppercase tracking-widest">{errorMessage}</span>
-            </div>
-          )}
-          <button
-            onClick={confirmStockIn}
-            className="px-5 py-2 rounded-xl bg-blue-600 text-white text-[10px] font-black uppercase tracking-widest"
-          >
-            {isSyncing ? 'Processing...' : 'Confirm'}
-          </button>
-        </div>
-      </div>
- 
-      <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
-        <div className="space-y-4">
+    <div className="space-y-6">
+      <PageHeader title="Stock in" description="Record a delivery. Each line is added to your stock." />
+      {errorMessage && <p role="alert" className="bg-red-50 border border-red-200 text-red-800 rounded-lg px-4 py-3">{errorMessage}</p>}
+      <div className="panel">
+        <div>
           {rows.map((row, idx) => (
             <div
               key={idx}
-              className="p-4 rounded-2xl border border-slate-200 bg-slate-50"
+              className="p-4 sm:px-5 border-b border-slate-200"
             >
-              <div className="grid md:grid-cols-12 gap-3">
-                <div className="md:col-span-5">
-                  <label htmlFor={`item-name-${idx}`} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Item Name</label>
+              <div className="grid grid-cols-2 md:grid-cols-12 gap-3 items-end">
+                <div className="col-span-2 md:col-span-4">
+                  <label htmlFor={`item-name-${idx}`} className="field-label">Item</label>
                   <input
                     id={`item-name-${idx}`}
                     name={`itemName-${idx}`}
                     value={row.name}
                     onChange={e => setRows(prev => prev.map((r, i) => i === idx ? { ...r, name: e.target.value } : r))}
                     placeholder="e.g., Baton, Boots, Reflector Jacket"
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl"
+                    className="field"
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label htmlFor={`item-qty-${idx}`} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Quantity</label>
+                  <label htmlFor={`item-qty-${idx}`} className="field-label">Quantity</label>
                   <input
                     id={`item-qty-${idx}`}
                     name={`quantity-${idx}`}
@@ -183,11 +115,11 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
                     value={row.qty}
                     onChange={e => setRows(prev => prev.map((r, i) => i === idx ? { ...r, qty: Number(e.target.value) || 1 } : r))}
                     placeholder="1"
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl"
+                    className="field"
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label htmlFor={`item-unit-${idx}`} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Unit Cost</label>
+                  <label htmlFor={`item-unit-${idx}`} className="field-label">Unit cost (TZS)</label>
                   <input
                     id={`item-unit-${idx}`}
                     name={`unitCost-${idx}`}
@@ -197,17 +129,17 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
                     value={row.unitCost}
                     onChange={e => setRows(prev => prev.map((r, i) => i === idx ? { ...r, unitCost: Number(e.target.value) || 0 } : r))}
                     placeholder="0.00"
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl"
+                    className="field"
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label htmlFor={`item-cond-${idx}`} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Condition</label>
+                  <label htmlFor={`item-cond-${idx}`} className="field-label">Condition</label>
                   <select
                     id={`item-cond-${idx}`}
                     name={`condition-${idx}`}
                     value={row.condition}
                     onChange={e => setRows(prev => prev.map((r, i) => i === idx ? { ...r, condition: e.target.value as any } : r))}
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-xl"
+                    className="field"
                   >
                     <option value="new">New</option>
                     <option value="good">Good</option>
@@ -216,78 +148,41 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
                     <option value="worse">Worse</option>
                   </select>
                 </div>
-                <div className="md:col-span-1 flex md:block items-center justify-end">
+                <div className="md:col-span-2">
                   <button
                     onClick={() => removeRow(idx)}
-                    className="w-full h-12 bg-slate-100 border border-slate-200 rounded-xl text-[10px] font-black uppercase"
+                    type="button" className="btn btn-ghost w-full"
                   >
                     Remove
                   </button>
                 </div>
               </div>
               <div className="flex items-center justify-between mt-3">
-                <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Row Total</span>
-                <span className="text-sm font-black">{Intl.NumberFormat().format((Number(row.qty) || 0) * (Number(row.unitCost) || 0))}</span>
+                <span className="text-xs font-semibold text-slate-500">Line total</span>
+                <span className="text-sm font-semibold">{formatTZS((Number(row.qty) || 0) * (Number(row.unitCost) || 0))}</span>
               </div>
             </div>
           ))}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <button
-              onClick={addRow}
-              className="w-full px-4 py-3 bg-slate-50 text-slate-900 border border-slate-200 rounded-xl text-[10px] font-black uppercase tracking-widest"
-            >
-              Add Row
-            </button>
-            <button
-              onClick={confirmStockIn}
-              className="w-full px-4 py-3 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest"
-            >
-              {isSyncing ? 'Processing...' : 'Confirm'}
-            </button>
+          <div className="p-4 sm:px-5 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-secondary" onClick={addRow}>Add another item</button>
+            <p className="grow text-right">Total <strong className="font-display text-xl tabular-nums ml-1">{formatTZS(total)}</strong></p>
+            <button type="button" className="btn btn-primary" disabled={isSyncing} onClick={confirmStockIn}>{isSyncing ? 'Saving' : 'Add to stock'}</button>
           </div>
         </div>
       </div>
- 
-      <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
-        <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight mb-4">Current Inventory</h3>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="text-left border-b">
-                <th className="py-3 px-2">Item Name</th>
-                <th className="py-3 px-2">In Stock</th>
-                <th className="py-3 px-2">Condition</th>
-                <th className="py-3 px-2">Unit Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map(it => (
-                <tr key={it.id} className="border-b">
-                  <td className="py-3 px-2 font-bold">{it.name}</td>
-                  <td className="py-3 px-2">{it.stock_quantity}</td>
-                  <td className="py-3 px-2">
-                    <span className="px-2 py-1 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black uppercase tracking-widest">
-                      {it.condition || '—'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2">{Intl.NumberFormat().format(it.cost_per_unit)}</td>
-                </tr>
-              ))}
-              {items.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-10 text-center">
-                    <div className="inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-50 border border-slate-200">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">No items</span>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+
+      <section className="space-y-3">
+        <h2 className="text-xl">Current stock</h2>
+        <FilterBar f={f} placeholder="Search item" />
+        <DataTable f={f} noun="items" rowKey={i => i.id} emptyTitle="No stock yet" emptyHint="Record a delivery above to start." columns={[
+          { key: 'name', header: 'Item', sort: 'name', mobile: 'title', cell: i => <span className="font-semibold">{i.name}</span> },
+          { key: 'qty', header: 'In stock', sort: 'qty', align: 'right', cell: i => i.stock_quantity },
+          { key: 'cond', header: 'Condition', cell: i => humanize(i.condition) || 'Not recorded' },
+          { key: 'cost', header: 'Unit cost', sort: 'cost', align: 'right', cell: i => formatTZS(i.cost_per_unit) },
+        ]} />
+      </section>
     </div>
   );
 };
- 
+
 export default StockInPage;

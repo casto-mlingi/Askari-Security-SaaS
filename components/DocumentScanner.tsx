@@ -116,7 +116,7 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
 
   return (
     <div 
-      className="fixed inset-0 z-[2000] bg-black/90 backdrop-blur-md flex flex-col items-center justify-between p-4 md:p-8 select-none"
+      className="fixed inset-0 z-[2000] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-between p-4 md:p-6 select-none"
       onMouseMove={handleMouseMove}
       onTouchMove={handleMouseMove}
       onMouseUp={() => setDragging(null)}
@@ -124,8 +124,8 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
     >
       {/* Header */}
       <div className="w-full flex items-center justify-between z-10">
-        <button onClick={onClose} className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition-all font-black">✕</button>
-        <span className="text-white font-black uppercase tracking-[0.2em] text-[10px] md:text-xs">
+        <button onClick={onClose} className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition-all font-semibold">✕</button>
+        <span className="text-white font-semibold text-xs md:text-xs">
           {mode === 'capture' ? 'Scanner Ready' : 'Align Document'}
         </span>
         <div className="w-10" />
@@ -134,13 +134,13 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
       {/* Main View Area */}
       <div 
         ref={containerRef}
-        className="relative w-full max-w-2xl h-full flex-grow flex items-center justify-center mt-4 mb-4 overflow-hidden rounded-[2.5rem] border-2 border-white/10 bg-slate-900 shadow-2xl"
+        className="relative w-full max-w-2xl h-full flex-grow flex items-center justify-center mt-4 mb-4 overflow-hidden rounded-2xl border border-white/10 bg-primary-dark shadow-2xl"
       >
         {mode === 'capture' ? (
           <>
             <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
             <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-              <div className="w-[80%] h-[70%] border-2 border-dashed border-emerald-400/40 rounded-2xl relative shadow-[0_0_100px_rgba(16,185,129,0.1)]">
+              <div className="w-[80%] h-[70%] border border-dashed border-emerald-400/40 rounded-2xl relative shadow-[0_0_100px_rgba(16,185,129,0.1)]">
                 <div className="absolute top-0 left-0 w-8 h-8 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
                 <div className="absolute top-0 right-0 w-8 h-8 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
                 <div className="absolute bottom-0 left-0 w-8 h-8 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
@@ -156,7 +156,7 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
             {/* Simple Crop Box */}
             <div 
               style={{ left: `${crop.x}%`, top: `${crop.y}%`, width: `${crop.width}%`, height: `${crop.height}%` }}
-              className="absolute border-2 border-emerald-400 bg-emerald-400/10 shadow-[0_0_30px_rgba(16,185,129,0.3)] group"
+              className="absolute border border-emerald-400 bg-emerald-400/10 shadow-[0_0_30px_rgba(16,185,129,0.3)] group"
             >
               {/* Handles */}
               <div onMouseDown={() => setDragging('move')} onTouchStart={() => setDragging('move')} className="absolute inset-4 cursor-move" />
@@ -166,33 +166,33 @@ const DocumentScanner: React.FC<DocumentScannerProps> = ({ onCapture, onClose })
               <div onMouseDown={() => setDragging('bottom')} onTouchStart={() => setDragging('bottom')} className="absolute bottom-0 left-0 right-0 h-4 cursor-ns-resize -mb-2" />
               
               {/* Corner Visuals */}
-              <div className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-white border-2 border-emerald-400" />
-              <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-white border-2 border-emerald-400" />
-              <div className="absolute -bottom-1 -left-1 w-4 h-4 rounded-full bg-white border-2 border-emerald-400" />
-              <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-white border-2 border-emerald-400" />
+              <div className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-white border border-emerald-400" />
+              <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-white border border-emerald-400" />
+              <div className="absolute -bottom-1 -left-1 w-4 h-4 rounded-full bg-white border border-emerald-400" />
+              <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-white border border-emerald-400" />
             </div>
           </div>
         )}
       </div>
 
       {/* Footer Controls */}
-      <div className="w-full max-w-lg mb-4 flex items-center justify-center gap-8">
+      <div className="w-full max-w-lg mb-4 flex items-center justify-center gap-5">
         {mode === 'capture' ? (
-          <button onClick={captureFrame} className="w-20 h-20 rounded-full border-4 border-white/30 p-1 hover:border-white/50 transition-all">
-            <div className="w-full h-full rounded-full bg-white flex items-center justify-center active:scale-90 transition-all shadow-xl">
+          <button onClick={captureFrame} className="w-20 h-20 rounded-full border border-white/30 p-1 hover:border-white/50 transition-all">
+            <div className="w-full h-full rounded-full bg-white flex items-center justify-center transition-all">
               <Camera className="w-8 h-8 text-black" />
             </div>
           </button>
         ) : (
           <div className="flex items-center gap-6">
             <button onClick={() => setMode('capture')} className="flex flex-col items-center gap-2 group">
-              <div className="w-14 h-14 rounded-full bg-slate-800 text-white flex items-center justify-center border border-slate-700 group-hover:bg-slate-700 transition-all shadow-lg"><RefreshCw className="w-5 h-5" /></div>
-              <span className="text-[10px] font-black text-white/60 uppercase tracking-widest">Retake</span>
+              <div className="w-14 h-11 rounded-full bg-primary text-white flex items-center justify-center border border-slate-700 group-hover:bg-primary-dark transition-all"><RefreshCw className="w-5 h-5" /></div>
+              <span className="text-xs font-semibold text-white/60">Retake</span>
             </button>
             <button 
               onClick={handleProcess} 
               disabled={isProcessing}
-              className="px-10 h-16 rounded-full bg-emerald-500 text-white font-black uppercase tracking-[0.2em] text-xs shadow-xl active:scale-95 transition-all disabled:opacity-50 flex items-center gap-3"
+              className="px-5 h-11 rounded-full bg-emerald-500 text-white font-semibold text-sm transition-all disabled:opacity-50 flex items-center gap-3"
             >
               {isProcessing ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
               {isProcessing ? 'Saving...' : 'Finish Scan'}

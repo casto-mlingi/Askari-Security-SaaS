@@ -219,32 +219,32 @@ const ERDView: React.FC = () => {
         { name: 'ip_address', type: 'TEXT' },
         { name: 'created_at', type: 'TIMESTAMPTZ', meta: 'AUTO' },
       ],
-      color: 'bg-gray-50 border-gray-200',
-      headerColor: 'bg-gray-600'
+      color: 'bg-slate-50 border-slate-200',
+      headerColor: 'bg-slate-600'
     },
   ];
 
   return (
-    <div className="bg-white rounded-[2rem] md:rounded-[2.5rem] shadow-sm border border-slate-200 p-5 md:p-10 animate-in fade-in duration-300">
-       <div className="flex flex-col md:flex-row md:items-center justify-between mb-8 gap-4">
+    <div className="bg-white rounded-2xl md:rounded-2xl shadow-sm border border-slate-200 p-5 md:p-6 animate-in fade-in duration-300">
+       <div className="flex flex-col md:flex-row md:items-center justify-between mb-5 gap-4">
             <div>
-                <h2 className="text-xl md:text-2xl font-black uppercase tracking-tighter text-slate-900">Database Schema (ERD)</h2>
+                <h2 className="text-xl md:text-2xl font-semibold text-slate-900">Database Schema (ERD)</h2>
                 <p className="text-slate-500 text-xs font-medium">Visual representation of AMINI's data architecture. Updated to v2.1.</p>
             </div>
         </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
         {tables.map(table => (
-          <div key={table.name} className={`rounded-3xl border-2 shadow-md overflow-hidden ${table.color}`}>
+          <div key={table.name} className={`rounded-2xl border shadow-md overflow-hidden ${table.color}`}>
             <div className={`p-5 ${table.headerColor}`}>
-              <h3 className="font-black text-white uppercase tracking-tight">{table.name}</h3>
+              <h3 className="font-semibold text-white tracking-tight">{table.name}</h3>
             </div>
             <div className="p-5 space-y-3">
               {table.fields.map(field => (
                 <div key={field.name} className="flex justify-between items-center text-xs">
-                  <span className="font-bold text-slate-800">{field.name}</span>
+                  <span className="font-medium text-slate-800">{field.name}</span>
                   <div className="flex items-center gap-1.5">
-                    {field.meta && <span className="text-[9px] font-black text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md border border-slate-200">{field.meta}</span>}
+                    {field.meta && <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md border border-slate-200">{field.meta}</span>}
                     <span className="font-mono font-semibold text-slate-500">{field.type}</span>
                   </div>
                 </div>

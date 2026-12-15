@@ -1,49 +1,40 @@
 import React, { useState, useMemo } from 'react';
-import { Guard, Site, DisciplinaryCode, IncidentReport, Profile, Company } from '../types';
+import { Guard, Site, DisciplinaryCode, IncidentReport, Profile, AttendanceLog } from '../types';
 import FileUploader from './FileUploader';
 import { analyzeIncident } from '../services/ai';
-import { api } from '../services/api';
+import { api, fileUrl } from '../services/api';
 import ForensicDisclosure from './ForensicDisclosure';
-import { getPerfCategory } from '../utils/performance';
-import PerformanceCircle from './PerformanceCircle';
 import AvatarImage from './AvatarImage';
-import { 
-  Shield, User, Fingerprint, Phone, AlertTriangle, 
-  Clock, MapPin, Activity, FileText, LayoutGrid, 
-  List, Eye, MoreHorizontal, ChevronRight,
-  TrendingDown, TrendingUp, AlertCircle,
-  X, Zap, Check
-} from 'lucide-react';
+import { AlertTriangle, Zap } from 'lucide-react';
+import { Badge, formatDate, formatTime, Initial, Modal, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 interface OperationsEngineProps {
   guards: Guard[];
   sites: Site[];
   incidents: IncidentReport[];
-  onReportIncident: (guardId: string, r: Partial<IncidentReport>) => void;
-  onClockIn?: (guardId: string, siteId?: string) => void;
+  siteReports: IncidentReport[];
+  attendance: AttendanceLog[];
+  onReportIncident: (guardId: string, r: { code: string; notes: string; points?: number; evidence_url?: string; site_id?: string }) => Promise<boolean>;
+  onAttendance: () => void;
   disciplinaryCodes: DisciplinaryCode[];
-  userName?: string;
   currentUser?: Profile;
-  companies?: Company[];
-  profiles?: Profile[];
 }
 
 const OperationsEngine: React.FC<OperationsEngineProps> = ({
   guards,
   sites,
   incidents,
+  siteReports,
+  attendance,
   onReportIncident,
+  onAttendance,
   disciplinaryCodes,
-  userName = 'Supervisor',
-  onClockIn,
   currentUser,
-  companies = [],
-  profiles = [],
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedGuardId, setSelectedGuardId] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [panelTab, setPanelTab] = useState<'operations' | 'incidents'>('operations');
+  const [panelTab, setPanelTab] = useState<'operations' | 'incidents' | 'reports'>('operations');
   const [detailGuard, setDetailGuard] = useState<Guard | null>(null);
 
   // Incident Form State
@@ -57,16 +48,6 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const SEVERITY_THRESHOLDS = { critical: 30, high: 15, medium: 7 };
-  const getSeverityBadgeClass = (pts: number) => {
-    const p = Math.abs(pts || 0);
-    if (p >= SEVERITY_THRESHOLDS.critical) return 'bg-red-100 text-red-700 border-red-200';
-    if (p >= SEVERITY_THRESHOLDS.high) return 'bg-amber-100 text-amber-700 border-amber-200';
-    if (p >= SEVERITY_THRESHOLDS.medium) return 'bg-yellow-100 text-yellow-700 border-yellow-200';
-    return 'bg-emerald-100 text-emerald-700 border-emerald-200';
-  };
-
-
   const activeGuards = useMemo(() => {
     const base = guards
       .filter(g => String((g as any)?.status || '').toLowerCase() === 'active')
@@ -90,66 +71,30 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
   const handleAnalyze = async () => {
     if (!roughNotes) return;
     setIsAnalyzing(true);
-    const result = await analyzeIncident(roughNotes, disciplinaryCodes.map(c => ({ code: c.code, label: c.label, points: c.points })));
-
-    if (result) {
-      const data = (result && (result.recommended_code || result.formal_notes)) ? result : (result?.data || {});
-      const code = String(data.recommended_code || '');
-      const notes = String(data.formal_notes || roughNotes);
-      setIncidentCode(code);
-      setIncidentNotes(notes);
-    }
+    try {
+      const r = await analyzeIncident(roughNotes, disciplinaryCodes.map(c => ({ code: c.code, label: c.label, points: c.points })));
+      if (disciplinaryCodes.some(c => c.code === r.recommended_code)) setIncidentCode(r.recommended_code);
+      setIncidentNotes(String(r.formal_notes || roughNotes));
+    } catch (e: any) { notify('error', e.message); }
     setIsAnalyzing(false);
   };
 
   const handleSubmit = async () => {
-    const evidences = [evidence1, evidence2, evidence3].filter(Boolean);
-    if (!selectedGuardId || !incidentCode || !incidentNotes || evidences.length === 0) {
-      alert("Please complete all required fields.");
-      return;
-    }
+    if (isSyncing) return;
+    const photos = [evidence1, evidence2, evidence3].filter(Boolean);
     setIsSyncing(true);
-
-    // Simulate API latency
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    const siteName = sites.find(s => s.id === selectedSiteId)?.name;
-
-    onReportIncident(selectedGuardId, {
-      code: incidentCode,
-      notes: incidentNotes,
-      evidence_url: `https://api.amini.co.tz/uploads/${evidences[0]}`,
-      evidence_urls: evidences.map(e => `https://api.amini.co.tz/uploads/${e}`),
-      site_id: selectedSiteId,
-      site_name: siteName,
-      reported_by: userName
-    });
-    try {
-      let companyId = 'f2ffa67e-c5fc-4cb5-a81f-7cb0074eff4b';
-      try {
-        const parsed = JSON.parse(localStorage.getItem('amini_user') || 'null');
-        companyId = parsed?.company_id || companyId;
-      } catch { }
-      const selected = disciplinaryCodes.find(c => c.code === incidentCode);
-      const points = selected ? -Math.abs(selected.points || 0) : -5;
-      const rn = `${roughNotes}\nEvidence: ${evidences.join(', ')}`;
-      const resp = await api.post('/disciplinary/records', {
-        guard_id: selectedGuardId,
-        company_id: companyId,
-        formal_report: incidentNotes,
-        incident_code: incidentCode,
-        penalty_points: points,
-        rough_notes: rn
-      });
-      const wasBlacklisted = Boolean((resp as any)?.data && (resp as any).data.blacklisted);
-      if (wasBlacklisted) {
-        (window as any).showNotification?.('warning', 'Guard has been automatically blacklisted due to low performance (<= 5%).');
-      }
-    } catch { }
-
+    const ok = await onReportIncident(selectedGuardId, { code: incidentCode, notes: incidentNotes + (photos.length > 1 ? `\n\nMore photos: ${photos.slice(1).join(', ')}` : ''), evidence_url: photos[0], site_id: selectedSiteId || undefined });
     setIsSyncing(false);
+    if (!ok) return; // keep what was typed, so nothing has to be written twice
     setIsModalOpen(false);
     resetForm();
+  };
+  const latest = useMemo(() => { const m = new Map<string, AttendanceLog>(); attendance.filter(a => a.status === 'present').forEach(a => { if (!m.has(a.guard_id)) m.set(a.guard_id, a); }); return m; }, [attendance]);
+  const onPost = (g: Guard) => { const a = latest.get(g.id); return a && !a.checked_out_at ? a : undefined; };
+  const clock = async (g: Guard) => {
+    const r = await api.post(onPost(g) ? '/ops/attendance/checkout' : '/ops/attendance', { guard_id: g.id });
+    if (r.error) return notify('error', r.error);
+    notify('success', `${g.full_name} is checked ${onPost(g) ? 'out' : 'in'}.`); onAttendance();
   };
 
   const resetForm = () => {
@@ -162,451 +107,123 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
     setEvidence3('');
     setSelectedSiteId('');
   };
+  const siteName = (g?: Guard) => sites.find(x => x.id === g?.current_site_id)?.name || 'Unassigned';
+  const codeLabel = (code?: string) => disciplinaryCodes.find(c => c.code === code)?.label || 'Other report';
+  const openGuard = async (g: Guard) => { const res = await api.get<Guard>(`/guards/${g.id}`); if (res.data) setDetailGuard(res.data); else notify('error', res.error || 'The file did not open.'); };
+  const report = (g?: Guard) => { setSelectedGuardId(g?.id || ''); setSelectedSiteId(g?.current_site_id || ''); setIsModalOpen(true); };
+
+  type Row = (typeof incidentByGuard)[number];
+  const roster = useDataFilter<Row>(incidentByGuard, {
+    id: 'operations',
+    search: r => `${r.guard.full_name} ${r.guard.nida_number} ${r.guard.phone || ''} ${siteName(r.guard)}`,
+    facets: [
+      { key: 'site', label: 'Site', get: r => siteName(r.guard) },
+      { key: 'post', label: 'Checked in', get: r => (onPost(r.guard) ? 'yes' : 'no'), format: v => (v === 'yes' ? 'On post' : 'Not checked in') },
+      { key: 'score', label: 'Score', get: r => { const v = Number(r.guard.performance_score || 0); return v >= 80 ? '80' : v >= 50 ? '50' : '0'; }, format: v => ({ '80': '80% and above', '50': '50 to 79%', '0': 'Below 50%' } as Record<string, string>)[v], order: ['0', '50', '80'] },
+      { key: 'incidents', label: 'Incidents', get: r => (r.count ? 'yes' : 'no'), format: v => (v === 'yes' ? 'Has incidents' : 'No incidents') },
+    ],
+    sorts: [
+      { key: 'name', label: 'Name', get: r => r.guard.full_name },
+      { key: 'site', label: 'Site', get: r => siteName(r.guard) },
+      { key: 'score', label: 'Score', get: r => Number(r.guard.performance_score || 0) },
+      { key: 'incidents', label: 'Incidents', get: r => r.count, desc: true },
+    ],
+  });
+  const rosterColumns: Column<Row>[] = [
+    { key: 'name', header: 'Guard', sort: 'name', mobile: 'title', cell: ({ guard: g }) => <div className="flex items-center gap-3"><AvatarImage filename={g.passport_photo_url} alt={g.full_name} className="w-9 h-9 rounded-lg object-cover" /><div><button type="button" className="font-semibold text-left hover:text-primary hover:underline" onClick={() => openGuard(g)}>{g.full_name}</button><p className="text-sm text-slate-600 tabular-nums whitespace-nowrap">{g.nida_number}</p></div></div> },
+    { key: 'site', header: 'Site', sort: 'site', cell: r => siteName(r.guard) },
+    { key: 'phone', header: 'Phone', cell: r => r.guard.phone ? <a className="text-primary-dark hover:underline tabular-nums whitespace-nowrap" href={`tel:${r.guard.phone}`}>{r.guard.phone}</a> : 'Not given' },
+    { key: 'post', header: 'Checked in', cell: r => { const a = onPost(r.guard); return a ? <Badge tone="good">{`Since ${formatTime(a.checked_in_at)}`}</Badge> : <span className="text-slate-600">No</span>; } },
+    { key: 'incidents', header: 'Incidents', sort: 'incidents', align: 'right', cell: r => r.count },
+    { key: 'score', header: 'Score', sort: 'score', cell: r => <ScoreBar value={r.guard.performance_score} /> },
+    { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: r => <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" onClick={() => clock(r.guard)}>{onPost(r.guard) ? 'Check out' : 'Check in'}</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => report(r.guard)}>Report</button></div> },
+  ];
+
+  const known = useMemo(() => incidents.filter(i => guards.some(g => g.id === i.guard_id)), [incidents, guards]);
+  const guardOf = (i: IncidentReport) => guards.find(g => g.id === i.guard_id);
+  const log = useDataFilter<IncidentReport>(known, {
+    id: 'operations-incidents',
+    search: i => `${guardOf(i)?.full_name || ''} ${codeLabel(i.code)} ${i.notes || ''}`,
+    facets: [
+      { key: 'severity', label: 'Severity', get: i => i.severity, format: statusLabel, order: ['critical', 'high', 'medium', 'low'] },
+      { key: 'type', label: 'Type', get: i => codeLabel(i.code) },
+      { key: 'site', label: 'Site', get: i => i.site_name || siteName(guardOf(i)) },
+    ],
+    date: { label: 'Date', get: i => i.created_at },
+    sorts: [{ key: 'date', label: 'Date', get: i => i.created_at, desc: true }, { key: 'points', label: 'Points', get: i => Number(i.penalty_points || 0), desc: true }],
+  });
+  const logColumns: Column<IncidentReport>[] = [
+    { key: 'guard', header: 'Guard', mobile: 'title', cell: i => <div className="flex items-center gap-3"><Initial name={guardOf(i)?.full_name} /><div><p className="font-semibold">{guardOf(i)?.full_name}</p><p className="text-sm text-slate-600">{i.site_name || siteName(guardOf(i))}</p></div></div> },
+    { key: 'type', header: 'Type', cell: i => codeLabel(i.code) },
+    { key: 'severity', header: 'Severity', cell: i => <StatusBadge status={i.severity || 'low'} /> },
+    { key: 'points', header: 'Points', sort: 'points', align: 'right', cell: i => <span className="font-semibold">−{i.penalty_points || 0}</span> },
+    { key: 'date', header: 'Date', sort: 'date', className: 'whitespace-nowrap', cell: i => `${formatDate(i.created_at)}, ${new Date(i.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` },
+    { key: 'notes', header: 'Report', className: 'max-w-sm', cell: i => i.notes || <span className="text-slate-500">No report</span> },
+  ];
+  const rep = useDataFilter<IncidentReport>(siteReports, {
+    id: 'site-reports', search: i => `${i.title || ''} ${i.notes || ''} ${i.reported_by || ''} ${i.site_name || ''}`,
+    facets: [{ key: 'severity', label: 'Severity', get: i => i.severity, format: statusLabel, order: ['critical', 'high', 'medium', 'low'] }, { key: 'site', label: 'Site', get: i => i.site_name }],
+    date: { label: 'Date', get: i => i.created_at }, sorts: [{ key: 'date', label: 'Date', get: i => i.created_at, desc: true }],
+  });
+
   return (
-    <div className="max-w-7xl mx-auto space-y-12 pb-24 animate-in fade-in duration-700 px-4 sm:px-0">
-      {/* SENIOR UI HEADER: Instrument Grade Top Bar */}
-      <div className="bg-white px-8 py-6 rounded-[2rem] border border-slate-200 shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07),0_4px_6px_-2px_rgba(0,0,0,0.05)] flex flex-col md:flex-row items-center justify-between gap-8 relative overflow-hidden group">
-        <div className="flex items-center gap-6 relative z-10 w-full md:w-auto">
-          <div className="w-14 h-14 bg-slate-950 rounded-2xl flex items-center justify-center shadow-2xl transition-transform group-hover:scale-105 duration-500">
-            <Activity className="w-7 h-7 text-white" />
-          </div>
-          <div className="flex flex-col">
-            <h2 className="text-[20px] font-black text-slate-900 uppercase tracking-[-0.04em] leading-tight">Field Operations Portfolio</h2>
-            <div className="flex items-center gap-3 mt-1.5">
-              <span className="flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 border border-emerald-100 rounded-md">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-[9px] font-black text-emerald-700 uppercase tracking-widest">System Live</span>
-              </span>
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">Real-time Personnel Monitoring</span>
-            </div>
-          </div>
-        </div>
+    <div className="space-y-5">
+      <PageHeader title="Operations" description="Your guards, who is checked in, and what happened on site.">
+        <button type="button" className="btn btn-primary" onClick={() => report()}><AlertTriangle className="w-4 h-4" />Report incident</button>
+      </PageHeader>
+      <Tabs label="Operations section" value={panelTab} onChange={setPanelTab} items={[{ id: 'operations', label: 'Guards', count: activeGuards.length }, { id: 'incidents', label: 'Incidents', count: known.length }, { id: 'reports', label: 'Site reports', count: siteReports.length }]} />
+      {panelTab === 'operations' ? <>
+        <FilterBar f={roster} placeholder="Search guard, phone or site" onExport={() => exportCsv('operations', ['Guard', 'NIDA number', 'Phone', 'Site', 'Incidents', 'Points', 'Score %'], roster.filtered.map(r => [r.guard.full_name, r.guard.nida_number, r.guard.phone, siteName(r.guard), r.count, r.points, r.guard.performance_score ?? 0]))} />
+        <DataTable f={roster} columns={rosterColumns} rowKey={r => r.guard.id} noun="guards" emptyTitle="No guards on duty" emptyHint="Active guards at your sites appear here." />
+      </> : panelTab === 'reports' ? <>
+        <FilterBar f={rep} placeholder="Search report, guard or site" onExport={() => exportCsv('site-reports', ['Title', 'From', 'Site', 'Severity', 'Date', 'Report'], rep.filtered.map(i => [i.title, i.reported_by, i.site_name, statusLabel(i.severity), formatDate(i.created_at), i.notes]))} />
+        <DataTable f={rep} noun="reports" rowKey={i => i.id} emptyTitle="No site reports yet" emptyHint="Problems that guards report from the app or by USSD appear here." columns={[
+          { key: 'title', header: 'Report', mobile: 'title', cell: i => <div><p className="font-semibold">{i.title || 'Site report'}</p><p className="text-sm text-slate-600 whitespace-pre-wrap">{i.notes}</p></div> },
+          { key: 'from', header: 'From', cell: i => i.reported_by || 'Guard' }, { key: 'site', header: 'Site', cell: i => i.site_name || 'Not given' },
+          { key: 'severity', header: 'Severity', cell: i => <StatusBadge status={i.severity} /> },
+          { key: 'photo', header: 'Photo', cell: i => i.evidence_url ? <a className="text-primary-dark underline" target="_blank" rel="noreferrer" href={fileUrl(i.evidence_url)}>Open</a> : 'None' },
+          { key: 'date', header: 'Sent', sort: 'date', className: 'whitespace-nowrap', cell: i => `${formatDate(i.created_at)}, ${formatTime(i.created_at)}` },
+        ]} />
+      </> : <>
+        <FilterBar f={log} placeholder="Search guard, type or report" onExport={() => exportCsv('operations-incidents', ['Guard', 'Site', 'Type', 'Severity', 'Points', 'Date', 'Report'], log.filtered.map(i => [guardOf(i)?.full_name, i.site_name || siteName(guardOf(i)), codeLabel(i.code), statusLabel(i.severity), i.penalty_points || 0, formatDate(i.created_at), i.notes]))} />
+        <DataTable f={log} columns={logColumns} rowKey={i => i.id} noun="incidents" emptyTitle="No incidents recorded" />
+      </>}
 
-        <div className="flex items-center gap-4 w-full md:w-auto self-end md:self-center relative z-10">
-          <div className="flex bg-slate-100/80 p-1 rounded-xl border border-slate-200/60 backdrop-blur-sm">
-            <button
-              onClick={() => setViewMode('grid')}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all ${viewMode === 'grid' ? 'bg-white text-slate-900 shadow-sm border border-slate-200' : 'text-slate-400 hover:text-slate-600'}`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all ${viewMode === 'list' ? 'bg-white text-slate-900 shadow-sm border border-slate-200' : 'text-slate-400 hover:text-slate-600'}`}
-            >
-              <List className="w-4 h-4" />
-            </button>
-          </div>
-
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="flex-1 md:flex-none flex items-center justify-center gap-3 px-8 h-12 bg-red-600 text-white font-black text-[10px] uppercase tracking-[0.15em] rounded-xl hover:bg-red-700 active:scale-95 transition-all shadow-lg shadow-red-600/20"
-          >
-            <AlertCircle className="w-4 h-4" />
-            Establish Report
-          </button>
-        </div>
-      </div>
-
-      {/* SEGMENTED TAB SYSTEM: High Precision Control */}
-      <div className="flex items-center justify-between px-2 pt-2 border-b border-slate-200/60">
-        <div className="flex items-center gap-10">
-          {[
-            { id: 'operations' as const, label: 'Personnel Roster', icon: User },
-            { id: 'incidents' as const, label: 'Tactical Archive', icon: FileText },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setPanelTab(tab.id)}
-              className={`group flex items-center gap-2.5 pb-4 relative transition-all ${panelTab === tab.id ? 'text-slate-950 opacity-100' : 'text-slate-400 hover:text-slate-600 opacity-70'}`}
-            >
-              <tab.icon className={`w-4 h-4 ${panelTab === tab.id ? 'text-primary' : 'text-slate-400 group-hover:text-slate-500'}`} />
-              <span className="text-[11px] font-black uppercase tracking-[0.15em] whitespace-nowrap">{tab.label}</span>
-              {panelTab === tab.id && (
-                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary rounded-full animate-in slide-in-from-left duration-300" />
-              )}
-            </button>
-          ))}
-        </div>
-        <div className="hidden sm:flex items-center gap-4 pb-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
-            <Clock className="w-3 h-3" />
-            Update Frequency: Real-Time
-          </p>
-        </div>
-      </div>
-
-      {panelTab === 'operations' && (
-        <div className={`${viewMode === 'grid' ? 'grid grid-cols-1 lg:grid-cols-2 gap-6' : 'space-y-4'}`}>
-          {incidentByGuard.map(({ guard, count, points }) => {
-            const g = guard;
-            const openDetail = async (gx: Guard) => {
-              try {
-                const res = await api.get<Guard>(`/guards/${gx.id}`);
-                if ((res as any)?.data) {
-                  setDetailGuard((res as any).data as Guard);
-                } else {
-                  setDetailGuard(gx);
-                }
-              } catch {
-                setDetailGuard(gx);
-              }
-            };
-            return (
-              <div
-                key={g.id}
-                className="group relative bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-5 transition-all duration-300 hover:shadow-[0_8px_30px_rgb(0,0,0,0.04)] cursor-pointer flex items-center gap-6"
-                onClick={() => openDetail(g)}
-              >
-                {/* Status indicator rail */}
-                <div className={`absolute left-0 top-4 bottom-4 w-1 rounded-r-full transition-colors ${count > 0 ? 'bg-red-500' : 'bg-emerald-500'}`} />
-                
-                <div className="relative shrink-0">
-                  <AvatarImage 
-                    filename={g.passport_photo_url} 
-                    alt={g.full_name} 
-                    fallbackLetter={g.full_name?.[0] || 'G'} 
-                    className="w-16 h-16 rounded-xl object-cover grayscale-[0.5] group-hover:grayscale-0 transition-all border border-slate-100" 
-                  />
-                  {count > 0 && (
-                    <div className="absolute -top-2 -right-2 bg-red-600 text-white text-[8px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white shadow-sm animate-bounce">
-                      {count}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex-grow min-w-0">
-                  <div className="flex items-center justify-between gap-4 mb-2">
-                    <h4 className="font-black text-slate-900 uppercase tracking-tight truncate text-base">
-                      {g.full_name}
-                    </h4>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right mr-2">
-                        <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Health Score</p>
-                        <p className={`text-sm font-black font-hud leading-none ${
-                          (g.performance_score || 0) > 80 ? 'text-emerald-600' :
-                          (g.performance_score || 0) > 60 ? 'text-blue-600' :
-                          'text-red-600'
-                        }`}>
-                          {g.performance_score || 0}%
-                        </p>
-                      </div>
-                      <PerformanceCircle score={g.performance_score || 0} size={32} />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 items-center">
-                    <div>
-                      <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1.5 text-xs">
-                        <Fingerprint className="w-3 h-3" />
-                        ID: <span className="text-slate-900 font-mono">{g.nida_number?.slice(0, 10)}</span>
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1.5 text-xs">
-                        <Phone className="w-3 h-3" />
-                        CEL: <span className="text-slate-900 font-mono">{g.phone || '---'}</span>
-                      </p>
-                    </div>
-                    <div className="hidden sm:block">
-                      <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1.5 text-xs">
-                        <MapPin className="w-3 h-3" />
-                        LOC: <span className="text-slate-900 truncate max-w-[80px] inline-block align-bottom">{sites.find(s => s.id === g.current_site_id)?.name || 'STANDBY'}</span>
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="ml-2 opacity-0 group-hover:opacity-100 transition-opacity translate-x-2 group-hover:translate-x-0">
-                  <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center border border-slate-100 text-slate-400 hover:text-primary hover:bg-white hover:shadow-md transition-all">
-                    <ChevronRight className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Incidents Panel */}
-      {panelTab === 'incidents' && (
-        <div className="space-y-4 pt-8 animate-in fade-in duration-500 max-w-5xl mx-auto">
-          {(incidents || []).slice(0, 50).map(inc => {
-            const g = guards.find(gx => gx.id === inc.guard_id);
-            if (!g) return null;
-            return (
-              <div key={inc.id} className="group relative pl-8 py-6 pr-6 bg-white border border-slate-200 hover:border-slate-300 rounded-xl transition-all duration-300 hover:shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 overflow-hidden">
-                {/* Severity Rail */}
-                <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${
-                  inc.severity === 'critical' ? 'bg-red-600' :
-                  inc.severity === 'high' ? 'bg-orange-500' :
-                  inc.severity === 'medium' ? 'bg-amber-500' :
-                  'bg-slate-300'
-                }`} />
-                
-                <div className="flex items-center gap-6 flex-grow min-w-0">
-                  <div className="relative shrink-0">
-                    <AvatarImage filename={g.passport_photo_url} alt={g.full_name} fallbackLetter={g.full_name?.[0] || 'G'} className="w-12 h-12 rounded-lg object-cover border border-slate-100 shadow-sm" />
-                    <div className="absolute -top-1 -right-1 w-3 h-3 bg-white rounded-full flex items-center justify-center shadow-sm">
-                      <div className={`w-1.5 h-1.5 rounded-full ${
-                        inc.severity === 'critical' ? 'bg-red-600 animate-pulse' :
-                        inc.severity === 'high' ? 'bg-orange-500' :
-                        'bg-slate-400'
-                      }`} />
-                    </div>
-                  </div>
-                  
-                  <div className="min-w-0 flex-grow">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2">
-                      <h4 className="font-black text-slate-900 uppercase tracking-tight text-sm truncate uppercase">{g.full_name}</h4>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                          <Clock className="w-3 h-3" />
-                          {new Date(inc.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                        <div className="w-1 i-1 rounded-full bg-slate-200" />
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                          <MapPin className="w-3 h-3" />
-                          {inc.site_name || 'Generic'}
-                        </span>
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-start gap-3">
-                      <p className="text-sm font-medium text-slate-600 line-clamp-2 leading-relaxed">
-                        {inc.notes}
-                      </p>
-                    </div>
-
-                    <div className="mt-3 flex items-center gap-3">
-                      <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-[0.1em] border ${
-                        inc.severity === 'critical' ? 'bg-red-50 text-red-700 border-red-100' :
-                        inc.severity === 'high' ? 'bg-orange-50 text-orange-700 border-orange-100' :
-                        inc.severity === 'medium' ? 'bg-amber-50 text-amber-700 border-amber-100' :
-                        'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}>
-                        {inc.severity || 'low'} priority
-                      </span>
-                      <span className="text-[9px] font-bold text-slate-400 font-mono tracking-tighter uppercase px-2 py-0.5 bg-slate-50 rounded border border-slate-100">
-                        OP-REF: {inc.code || 'UNKN-01'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-8 self-end sm:self-auto shrink-0 border-l border-slate-100 pl-6 h-full">
-                  <div className="text-right">
-                    <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">Delta Points</p>
-                    <div className="flex items-center gap-2 justify-end">
-                      <span className="text-2xl font-black text-red-600 font-hud tracking-tighter">-{inc.penalty_points || 0}</span>
-                      <TrendingDown className="w-4 h-4 text-red-500" />
-                    </div>
-                  </div>
-                  <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center border border-slate-100 text-slate-400 group-hover:text-primary group-hover:bg-white group-hover:shadow-md transition-all cursor-pointer">
-                    <Eye className="w-4 h-4" />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-          {incidents.length === 0 && (
-            <div className="py-20 text-center border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-[10px]">No tactical logs recorded in current session.</p>
-            </div>
-          )}
-        </div>
-      )}
-
-
-      {/* SENIOR UI: Instrument-Grade Incident Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[1200] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-500">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.3)] flex flex-col max-h-[90vh] overflow-hidden border border-slate-200">
-            {/* Modal Header */}
-            <div className="px-8 py-6 border-b border-slate-100 flex justify-between items-center bg-white">
-              <div className="flex items-center gap-4">
-                <div className="w-10 h-10 bg-red-50 rounded-lg flex items-center justify-center border border-red-100">
-                  <AlertCircle className="w-5 h-5 text-red-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black text-slate-900 uppercase tracking-tight">Establish Incident Record</h3>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Formal Field Operations Protocol</p>
-                </div>
-              </div>
-              <button 
-                onClick={() => setIsModalOpen(false)} 
-                className="w-8 h-8 flex items-center justify-center bg-slate-50 border border-slate-100 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-all"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        <Modal title="Report incident" size="md" onClose={() => setIsModalOpen(false)} footer={<>
+          <button type="button" className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={isSyncing || !selectedGuardId || !incidentCode || !incidentNotes} onClick={handleSubmit}>{isSyncing ? 'Saving' : 'Save incident'}</button>
+        </>}>
+          <div className="space-y-5">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <label className="block"><span className="field-label">Guard</span><select className="field" value={selectedGuardId} onChange={e => { setSelectedGuardId(e.target.value); const g = guards.find(x => x.id === e.target.value); if (g?.current_site_id) setSelectedSiteId(g.current_site_id); }}><option value="">Choose a guard</option>{activeGuards.map(g => <option key={g.id} value={g.id}>{g.full_name}</option>)}</select></label>
+              <label className="block"><span className="field-label">Site</span><select className="field" value={selectedSiteId} onChange={e => setSelectedSiteId(e.target.value)}><option value="">Choose a site</option>{sites.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             </div>
-
-            <div className="p-8 overflow-y-auto custom-scrollbar space-y-10">
-              {/* Contextual Selector Segment */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 p-6 bg-slate-50/50 rounded-xl border border-slate-100">
-                <div className="space-y-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                    <User className="w-3 h-3" />
-                    Subject Personnel
-                  </label>
-                  <select
-                    value={selectedGuardId}
-                    onChange={e => {
-                      setSelectedGuardId(e.target.value);
-                      const g = guards.find(gx => gx.id === e.target.value);
-                      if (g?.current_site_id) setSelectedSiteId(g.current_site_id);
-                    }}
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-lg font-bold uppercase text-[11px] outline-none focus:border-primary focus:ring-1 focus:ring-primary shadow-sm transition-all"
-                  >
-                    <option value="">-- Deploy Search --</option>
-                    {activeGuards.map(g => <option key={g.id} value={g.id}>{g.full_name}</option>)}
-                  </select>
-                </div>
-                <div className="space-y-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                    <MapPin className="w-3 h-3" />
-                    Deployment Site
-                  </label>
-                  <select
-                    value={selectedSiteId}
-                    onChange={e => setSelectedSiteId(e.target.value)}
-                    className="w-full h-12 px-4 bg-white border border-slate-200 rounded-lg font-bold uppercase text-[11px] outline-none focus:border-primary focus:ring-1 focus:ring-primary shadow-sm transition-all"
-                  >
-                    <option value="">-- Select Site --</option>
-                    {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              {/* Intelligence Input Area */}
-              <div className="space-y-4">
-                <div className="flex justify-between items-center px-1">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Initial Dispatch Notes</label>
-                  <button
-                    onClick={handleAnalyze}
-                    disabled={!roughNotes || isAnalyzing}
-                    className="flex items-center gap-2 px-3 py-1.5 h-8 bg-slate-900 text-white rounded-md text-[9px] font-black uppercase tracking-widest hover:bg-primary transition-all disabled:opacity-30"
-                  >
-                    <Zap className={`w-3 h-3 ${isAnalyzing ? 'animate-pulse' : ''}`} />
-                    AI Vector Analyze
-                  </button>
-                </div>
-                <textarea
-                  value={roughNotes}
-                  onChange={e => setRoughNotes(e.target.value)}
-                  placeholder="E.g. Personnel detected on perimeter at 0300 HRS without authorization..."
-                  className="w-full h-24 p-4 bg-white border border-slate-200 rounded-xl outline-none focus:border-primary focus:ring-1 focus:ring-primary text-sm font-medium shadow-sm resize-none"
-                />
-              </div>
-
-              {/* Disciplinary Formalization */}
-              <div className="space-y-6 pt-6 border-t border-slate-100">
-                <div className="space-y-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Disciplinary Classification Code</label>
-                  <select
-                    value={incidentCode}
-                    onChange={e => setIncidentCode(e.target.value)}
-                    className={`w-full h-12 px-4 border rounded-lg font-black uppercase text-[11px] outline-none transition-all ${
-                      incidentCode ? 'bg-primary/5 border-primary text-primary' : 'bg-white border-slate-200'
-                    }`}
-                  >
-                    <option value="">-- Select Regulation Code --</option>
-                    {disciplinaryCodes.map(c => <option key={c.code} value={c.code}>{c.code} - {c.label} ({c.points} pts)</option>)}
-                  </select>
-                </div>
-
-                <div className="space-y-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Formal Adjudication Log</label>
-                  <textarea
-                    value={incidentNotes}
-                    onChange={e => setIncidentNotes(e.target.value)}
-                    placeholder="Provide detailed forensic description..."
-                    className="w-full h-32 p-4 bg-white border border-slate-200 rounded-xl outline-none focus:border-primary focus:ring-1 focus:ring-primary text-sm font-medium shadow-sm"
-                  />
-                </div>
-              </div>
-
-              {/* Forensic Evidence Collection */}
-              <div className="space-y-4">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Forensic Evidence (Mandatory Digital Assets)</label>
-                <div className="grid grid-cols-3 gap-4">
-                  <FileUploader label="Primary" fileUrl={evidence1} onUpload={setEvidence1} onRemove={() => setEvidence1('')} className="!h-28 rounded-xl border-dashed" />
-                  <FileUploader label="Context" fileUrl={evidence2} onUpload={setEvidence2} onRemove={() => setEvidence2('')} className="!h-28 rounded-xl border-dashed" />
-                  <FileUploader label="Secondary" fileUrl={evidence3} onUpload={setEvidence3} onRemove={() => setEvidence3('')} className="!h-28 rounded-xl border-dashed" />
-                </div>
-                {!evidence1 && !evidence2 && !evidence3 && (
-                  <p className="text-[8px] font-black text-red-500 uppercase tracking-widest pl-1">Compliance: Digital evidence required for submission.</p>
-                )}
-              </div>
-
-              {/* Historical Context (Inline) */}
-              {selectedGuardId && (
-                <div className="p-6 bg-red-50/30 rounded-xl border border-red-100/50">
-                  <p className="text-[10px] font-black text-red-700 uppercase tracking-widest mb-4">Personnel Historical Baseline</p>
-                  <div className="space-y-3">
-                    {incidents.filter(i => i.guard_id === selectedGuardId).slice(0, 3).map(i => {
-                      const code = disciplinaryCodes.find(c => c.code === i.code);
-                      return (
-                        <div key={i.id} className="flex items-center justify-between p-3 bg-white border border-red-100 rounded-lg shadow-sm">
-                          <div className="flex items-center gap-3">
-                            <div className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                            <div>
-                              <p className="text-[10px] font-black text-slate-900 uppercase tracking-tight">{code?.label || i.code}</p>
-                              <p className="text-[8px] font-bold text-slate-400 font-mono">{new Date(i.created_at).toLocaleDateString()}</p>
-                            </div>
-                          </div>
-                          <span className="text-[11px] font-black text-red-600 font-hud">-{i.penalty_points || 0}</span>
-                        </div>
-                      );
-                    })}
-                    {incidents.filter(i => i.guard_id === selectedGuardId).length === 0 && (
-                      <p className="text-[10px] font-bold text-slate-400 italic">No historical violations detected.</p>
-                    )}
-                  </div>
-                </div>
-              )}
+            <div>
+              <label className="block"><span className="field-label">What happened?</span><textarea rows={3} className="field" placeholder="Guard found asleep at the gate at 03:00" value={roughNotes} onChange={e => setRoughNotes(e.target.value)} /></label>
+              <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={!roughNotes || isAnalyzing} onClick={handleAnalyze}><Zap className="w-4 h-4" />{isAnalyzing ? 'Writing the report' : 'Write the report with AI'}</button>
             </div>
-
-            {/* Modal Footer */}
-            <div className="px-8 py-6 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-6">
-              <button 
-                onClick={() => setIsModalOpen(false)} 
-                className="px-6 py-3 bg-white border border-slate-200 text-slate-400 font-black text-[10px] uppercase tracking-widest rounded-lg hover:bg-slate-50 transition-all"
-              >
-                Abort Entry
-              </button>
-              <button
-                onClick={handleSubmit}
-                disabled={isSyncing || (!evidence1 && !evidence2 && !evidence3)}
-                className="flex-1 px-8 py-3 bg-red-600 text-white font-black text-[10px] uppercase tracking-widest rounded-lg hover:bg-red-700 transition-all shadow-lg shadow-red-200 flex items-center justify-center gap-3 active:scale-[0.98] disabled:opacity-40 disabled:grayscale disabled:cursor-not-allowed"
-              >
-                {isSyncing ? (
-                  <>
-                    <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Synchronizing...
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-4 h-4" />
-                    Finalize & Commit Record
-                  </>
-                )}
-              </button>
+            <label className="block"><span className="field-label">Incident type</span><select className="field" value={incidentCode} onChange={e => setIncidentCode(e.target.value)}><option value="">Choose a type</option>{disciplinaryCodes.map(c => <option key={c.code} value={c.code}>{c.label} ({c.points} points)</option>)}</select></label>
+            <label className="block"><span className="field-label">Formal report</span><textarea rows={4} className="field" value={incidentNotes} onChange={e => setIncidentNotes(e.target.value)} /></label>
+            <div>
+              <p className="field-label">Photos, if you have them</p>
+              <div className="grid grid-cols-3 gap-3">
+                <FileUploader label="Main" fileUrl={evidence1} onUpload={setEvidence1} onRemove={() => setEvidence1('')} className="!h-28" />
+                <FileUploader label="Wider view" fileUrl={evidence2} onUpload={setEvidence2} onRemove={() => setEvidence2('')} className="!h-28" />
+                <FileUploader label="Extra" fileUrl={evidence3} onUpload={setEvidence3} onRemove={() => setEvidence3('')} className="!h-28" />
+              </div>
             </div>
+            {selectedGuardId && <div className="border-t border-slate-200 pt-4">
+              <h3 className="text-base mb-1">Earlier incidents</h3>
+              <ul className="divide-y divide-slate-200 text-[15px]">
+                {incidents.filter(i => i.guard_id === selectedGuardId).slice(0, 3).map(i => <li key={i.id} className="py-2 flex justify-between gap-3"><span>{codeLabel(i.code)}, {formatDate(i.created_at)}</span><span className="tabular-nums">−{i.penalty_points || 0}</span></li>)}
+                {!incidents.some(i => i.guard_id === selectedGuardId) && <li className="py-2 text-slate-600">None recorded</li>}
+              </ul>
+            </div>}
           </div>
-        </div>
+        </Modal>
       )}
-      {detailGuard && (
-        <div className="fixed inset-0 z-[1300] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-300">
-          <div className="bg-white w-full max-w-full sm:max-w-4xl mx-2 sm:mx-0 rounded-[2rem] sm:rounded-[3rem] shadow-2xl border border-white/20 max-h-[90vh] overflow-y-auto overscroll-contain">
-            <div className="p-8 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-              <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">Guard Detail</h3>
-              <button onClick={() => setDetailGuard(null)} className="w-10 h-10 flex items-center justify-center bg-white border border-slate-200 rounded-full text-slate-400 hover:text-red-500 hover:border-red-100 transition-colors">✕</button>
-            </div>
-            <ForensicDisclosure guard={detailGuard} incidents={incidents} disciplinaryCodes={disciplinaryCodes} onClose={() => setDetailGuard(null)} />
-          </div>
-        </div>
-      )}
+      {detailGuard && <ForensicDisclosure guard={detailGuard} incidents={incidents} disciplinaryCodes={disciplinaryCodes} onClose={() => setDetailGuard(null)} />}
     </div>
   );
 };
