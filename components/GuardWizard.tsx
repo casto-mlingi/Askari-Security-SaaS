@@ -293,9 +293,10 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
 
   // Saved as they type: an applicant's form on the server, so they can finish on another phone; a new form on this device.
   const [savedAt, setSavedAt] = useState('');
-  const changed = useRef(false);
+  const changed = useRef(false), unsaved = useRef(false), saveNow = useRef<() => void>(() => { });
   const draftBody = () => ({ ...toPayload(), status: undefined });
   const saveDraft = async (loud = false) => {
+    unsaved.current = false;
     if (isApplicant) {
       const r = await api.post<any>('/guards/me/draft', draftBody());
       if (r.error) { if (loud) notify('error', `Not saved: ${r.error}`); return; }
@@ -306,10 +307,15 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
   useEffect(() => {
     if (!loaded || isReadOnly || isEdit) return;
     if (!changed.current) { changed.current = true; return; } // the first run is the form loading, not typing
+    unsaved.current = true;
     const t = setTimeout(() => saveDraft(), isApplicant ? 2500 : 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formData, securityTraining, loaded]);
+
+  // Leaving the page in the middle of a word still keeps it.
+  saveNow.current = () => { if (unsaved.current && !isEdit) saveDraft(); };
+  useEffect(() => () => saveNow.current(), []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
@@ -568,6 +574,7 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
     }
 
     setIsSubmitting(true);
+    unsaved.current = false;
     const r = isEdit ? await api.patch<Guard>(`/guards/${initialData!.id}`, toPayload()) : await api.post<Guard>('/guards', toPayload());
     setIsSubmitting(false);
     if (!r.data) return notify('error', r.error || 'Not saved. Your answers are still here.');
@@ -742,13 +749,6 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
         <div className="space-y-5">
           <div className="space-y-5 animate-in fade-in slide-in-from-right-8 duration-500">
             <SectionHeader number="01" title="Identity & Contact" />
-            {isApplicantFlow && (
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-slate-700">
-                <p className="text-xs font-semibold">
-                  Company itapangwa na HR baadaye; company ID si lazima wakati wa intake.
-                </p>
-              </div>
-            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <InputField label="Full Official Name" name="full_name" value={formData.full_name} onChange={handleChange} error={errors.full_name} placeholder="AS PER NIDA CARD" disabled={isReadOnly} />
               <InputField
