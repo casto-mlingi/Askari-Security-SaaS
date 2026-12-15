@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { UserRole, Guard, Profile, ApplicationStatus } from '../types';
 import PublicApplication from './PublicApplication';
+import { ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 
 interface AuthProps {
@@ -50,7 +51,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, onPublicSubmit, guards, profiles, 
       const result = await api.post<{ token: string, user: any }>('/api/auth/login', { email: normalizedEmail, password }, { signal: controller.signal });
       if (result.error || !result.data) {
         const msg = String(result.error || 'Invalid email or password');
-        setError(msg.toLowerCase().includes('canceled') ? 'Request canceled. Please try again.' : 'Invalid email or password');
+        setError(/network/i.test(msg) ? 'Could not reach the server. Check your connection and try again.' : msg.toLowerCase().includes('canceled') ? 'Request canceled. Please try again.' : 'Invalid email or password');
       } else {
         const { token, user } = result.data;
         localStorage.setItem('amini_auth_token', token);
@@ -71,7 +72,6 @@ const Auth: React.FC<AuthProps> = ({ onLogin, onPublicSubmit, guards, profiles, 
       loginAbortRef.current = null;
     }
 
-    if (!error) setError('Invalid email or password');
   };
 
 
@@ -81,9 +81,6 @@ const Auth: React.FC<AuthProps> = ({ onLogin, onPublicSubmit, guards, profiles, 
   if (view === 'apply') {
     return <PublicApplication onBack={() => setView('login')} onSubmit={onPublicSubmit} />;
   }
-
-  const labelClass = 'text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1';
-  const inputClass = 'w-full h-11 px-4 bg-surface-secondary border-2 rounded-xl font-medium outline-none transition-all text-sm border-border-light focus:border-primary';
 
   const handleSignIn = () => {
     try {
@@ -99,117 +96,38 @@ const Auth: React.FC<AuthProps> = ({ onLogin, onPublicSubmit, guards, profiles, 
     } catch { }
   };
 
+  const apply = onShowGuardApplication && typeof window !== 'undefined' && window.innerWidth >= 1024 ? onShowGuardApplication : () => setView('apply');
+
   return (
-    <div className="fixed inset-0 flex flex-col lg:flex-row min-h-screen z-[1000] overflow-hidden">
-      {/* Left: Branding / Hero - same style as New Guard Application (desktop) */}
-      <div className="hidden lg:flex lg:w-[420px] xl:w-[480px] flex-shrink-0 bg-gradient-to-br from-primary via-primary-dark to-primary-light flex flex-col justify-center px-10 xl:px-14 py-12 text-white relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-white/5 rounded-full blur-2xl -mr-20 -mt-20" />
-        <div className="relative z-10">
-          <div className="w-14 h-14 bg-white/15 backdrop-blur rounded-2xl flex items-center justify-center mb-8">
-            <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-            </svg>
-          </div>
-          <h1 className="text-2xl xl:text-3xl font-black uppercase tracking-tight leading-tight mb-3">
-            Sign in to AMINI
-          </h1>
-          <p className="text-lg font-semibold text-white/90 mb-4">
-            Security Operations Management
-          </p>
-          <p className="text-sm text-white/80 leading-relaxed max-w-sm">
-            Access your AMINI security operations dashboard. Sign in to manage personnel, sites, and operations.
-          </p>
+    <div className="h-dvh overflow-y-auto grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] grid-rows-[auto_1fr] lg:grid-rows-1 bg-white">
+      <div className="relative overflow-hidden bg-ink text-white px-6 py-6 sm:px-10 lg:p-12 flex flex-col justify-between">
+        <div className="flex items-center gap-3"><ShieldCheck className="w-8 h-8 text-hivis" aria-hidden="true" /><span className="font-display font-semibold text-3xl leading-none">AMINI</span></div>
+        {/* A night-duty board: one block per post, the lit ones on duty. */}
+        <div aria-hidden="true" className="hidden lg:grid grid-cols-8 gap-2 my-10 max-w-md">
+          {Array.from({ length: 48 }, (_, i) => <span key={i} className={`aspect-square rounded-[5px] ${[10, 29, 44].includes(i) ? 'bg-hivis' : i % 7 === 3 || i % 11 === 6 ? 'bg-white/6' : 'bg-primary'}`} />)}
+        </div>
+        <div className="hidden lg:block max-w-md">
+          <p className="font-display font-semibold text-[2.5rem] leading-[1.1]">Know who is on post, at every site.</p>
+          <p className="text-slate-200 text-lg mt-3">Guards, rosters, incidents and equipment for security companies.</p>
         </div>
       </div>
 
-      {/* Right: Login form - scrollable on small viewports */}
-      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-background">
-        <div className="flex-1 flex flex-col justify-center px-4 py-8 lg:py-10 lg:px-12 xl:px-20 max-w-md mx-auto w-full">
-          {/* Mobile header (same style as GuardApplication mobile header) */}
-          <div className="lg:hidden text-center mb-6">
-            <div className="w-12 h-12 bg-primary rounded-xl flex items-center justify-center mx-auto mb-3">
-              <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-            </div>
-            <h1 className="text-xl font-black text-primary uppercase tracking-tight">Sign in to AMINI</h1>
-            <p className="text-text-muted text-xs mt-1">Security Operations Management</p>
-          </div>
-
-          <div className="bg-surface rounded-2xl border border-border shadow-sm p-6 lg:p-8">
-            {hasSucceeded && (
-              <div className="mb-6 p-4 bg-emerald-50 border-2 border-emerald-200 rounded-xl text-emerald-600 text-sm font-bold flex items-center gap-3 animate-in zoom-in duration-300">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" strokeWidth="3" /></svg>
-                Access Granted. Redirecting...
-              </div>
-            )}
-
-            <form className="space-y-5" onSubmit={handleSubmit}>
-              <div>
-                <label className={labelClass}>Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@company.com"
-                  className={inputClass}
-                  required
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className={labelClass}>Password</label>
-                </div>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className={inputClass}
-                  required
-                />
-              </div>
-
-              <button
-                type="submit"
-                onClick={handleSignIn}
-                disabled={isSubmitting}
-                className="w-full py-3.5 bg-primary hover:bg-primary-dark disabled:opacity-60 text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-lg hover:shadow-xl flex items-center justify-center gap-2 mt-6 transition-all active:scale-[0.98]"
-              >
-                {isSubmitting ? 'Signing In...' : 'Sign In'}
-              </button>
-            </form>
-
-            <div className="mt-6 pt-5 border-t border-border-light space-y-4 text-center">
-              {onShowGuardApplication && (
-                <div className="hidden lg:block">
-                  <button
-                    onClick={onShowGuardApplication}
-                    className="w-full py-3.5 bg-gradient-to-r from-primary to-secondary hover:from-primary-dark hover:to-secondary-dark text-white font-bold rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 uppercase tracking-wider text-xs"
-                  >
-                    Create Your Account
-                  </button>
-                  <p className="text-xs text-text-muted mt-2">Join AMINI's professional security network</p>
-                </div>
-              )}
-
-              <div className="lg:hidden">
-                <button
-                  onClick={() => setView('apply')}
-                  className="w-full py-3.5 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-lg hover:shadow-xl transition-all"
-                >
-                  New Guard   Sign Up
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-8 pt-6 border-t border-border-light">
-
-            </div>
+      <main className="flex items-start lg:items-center justify-center px-6 py-8 sm:px-10">
+        <div className="w-full max-w-sm">
+          <h1 className="text-[1.75rem]">Sign in</h1>
+          {hasSucceeded && <p role="status" className="mt-4 px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">Signed in. Opening your workspace.</p>}
+          {error && !hasSucceeded && !isSubmitting && <p role="alert" className="mt-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-900">{error === 'Invalid email or password' ? 'That email and password do not match. Check both and try again.' : error}</p>}
+          <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
+            <label className="block"><span className="field-label">Email</span><input type="email" autoComplete="username" required className="field min-h-11!" value={email} onChange={e => setEmail(e.target.value)} /></label>
+            <label className="block"><span className="field-label">Password</span><input type="password" autoComplete="current-password" required className="field min-h-11!" value={password} onChange={e => setPassword(e.target.value)} /></label>
+            <button type="submit" onClick={handleSignIn} disabled={isSubmitting} className="btn btn-primary w-full min-h-11!">{isSubmitting ? 'Signing in' : 'Sign in'}</button>
+          </form>
+          <div className="mt-8 pt-6 border-t border-slate-200">
+            <p className="text-slate-700 mb-3">Looking for work as a guard?</p>
+            <button type="button" onClick={apply} className="btn btn-secondary w-full min-h-11!">Create a guard account</button>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

@@ -47,12 +47,12 @@ type ValidationErrors = {
 };
 
 const SectionHeader: React.FC<{ number: string; title: string; }> = ({ number, title }) => (
-  <div className="flex items-center gap-4 mb-8">
-    <div className="w-12 h-12 bg-primary text-white rounded-xl flex items-center justify-center font-black text-lg shadow-lg">
+  <div className="flex items-center gap-4 mb-5">
+    <div className="w-12 h-12 bg-primary text-white rounded-xl flex items-center justify-center font-semibold text-lg shadow-lg">
       {number}
     </div>
     <div>
-      <h3 className="text-lg md:text-xl font-black text-slate-900 uppercase tracking-tighter">{title}</h3>
+      <h3 className="text-lg md:text-xl font-semibold text-slate-900">{title}</h3>
       <div className="h-0.5 w-16 bg-primary mt-1" />
     </div>
   </div>
@@ -73,7 +73,7 @@ const InputField: React.FC<{
 }> = ({ label, name, value, onChange, error, type = 'text', placeholder, className, rightElement, disabled, onBlur }) => (
   <div className={`space-y-2 ${className}`}>
     <div className="flex justify-between items-end">
-      <label htmlFor={name} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">{label}</label>
+      <label htmlFor={name} className="text-sm font-semibold text-slate-700">{label}</label>
       {rightElement}
     </div>
     <input
@@ -85,7 +85,7 @@ const InputField: React.FC<{
       onChange={onChange}
       onBlur={onBlur}
       disabled={!!disabled}
-      className={`w-full h-14 px-6 bg-slate-50 border-2 rounded-xl font-bold text-sm outline-none transition-all ${error ? 'border-red-300' : 'border-slate-100 focus:border-primary'} ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
+      className={`w-full h-11 px-3.5 bg-white border rounded-lg font-medium text-sm outline-none transition-all ${error ? 'border-red-300' : 'border-slate-300 focus:border-primary'} ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
     />
     {error && <p className="text-xs font-medium text-red-500 mt-1 ml-2">{error}</p>}
   </div>
@@ -1005,22 +1005,22 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
   return (
     <div className="relative">
       {isSubmitting && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[2000] flex items-center justify-center animate-in fade-in duration-500">
-          <div className="bg-white p-12 rounded-[3.5rem] shadow-2xl border border-white/20 flex flex-col items-center max-w-sm w-full mx-4 text-center transform animate-in zoom-in-95 duration-500">
-            <div className="relative mb-8">
-               <div className="w-24 h-24 border-4 border-slate-100 border-t-primary rounded-full animate-spin" />
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[2000] flex items-center justify-center animate-in fade-in duration-500">
+          <div className="bg-white p-6 rounded-2xl shadow-2xl border border-white/20 flex flex-col items-center max-w-sm w-full mx-4 text-center transform animate-in zoom-in-95 duration-500">
+            <div className="relative mb-5">
+               <div className="w-24 h-24 border border-slate-100 border-t-primary rounded-full animate-spin" />
                <div className="absolute inset-0 flex items-center justify-center">
                   <Shield className="w-10 h-10 text-primary animate-pulse" />
                </div>
             </div>
-            <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-2">Syncing Data</h3>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6">Security Node Linkage Active</p>
+            <h3 className="text-xl font-semibold text-slate-900 tracking-tight mb-2">Syncing Data</h3>
+            <p className="text-xs font-medium text-slate-500 mb-6">Security Node Linkage Active</p>
             
             <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-4">
                <div className="bg-primary h-full transition-all duration-700 ease-out" style={{ width: submitStep.includes('Synchroniz') ? '80%' : (submitStep.includes('Duplicate') ? '40%' : '15%') }} />
             </div>
             
-            <span className="text-[10px] font-black text-primary uppercase tracking-[0.2em] animate-pulse">
+            <span className="text-xs font-semibold text-primary animate-pulse">
               {submitStep}
             </span>
           </div>
@@ -1029,19 +1029,19 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
 
       <form
         id="intakeForm"
-        className="bg-white rounded-[2.5rem] p-8 md:p-12 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-500 relative overflow-hidden"
+        className="bg-white rounded-2xl p-6 md:p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-500 relative overflow-hidden"
         onSubmit={(e) => {
           e.preventDefault();
           if (isLocked) return;
           handleSubmit();
         }}
       >
-        <div className="space-y-16">
-          <div className="space-y-6 animate-in fade-in slide-in-from-right-8 duration-500">
+        <div className="space-y-5">
+          <div className="space-y-5 animate-in fade-in slide-in-from-right-8 duration-500">
             <SectionHeader number="01" title="Identity & Contact" />
             {isApplicantFlow && (
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-slate-700">
-                <p className="text-[10px] font-black uppercase tracking-widest">
+                <p className="text-xs font-semibold">
                   Company itapangwa na HR baadaye; company ID si lazima wakati wa intake.
                 </p>
               </div>
@@ -1061,7 +1061,7 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
                   isCheckingNida ? (
                     <div className="w-3 h-3 border border-primary border-t-transparent rounded-full animate-spin" />
                   ) : (formData.nida_number.replace(/\D/g, '').length >= 8 && formData.dob && formData.nida_number.startsWith(formData.dob.replace(/-/g, ''))) ? (
-                    <span className="text-[10px] font-bold text-green-500 flex items-center gap-1">✓ DOB Linked</span>
+                    <span className="text-xs font-medium text-green-500 flex items-center gap-1">✓ DOB Linked</span>
                   ) : null
                 }
             />
@@ -1076,12 +1076,12 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
               disabled={isReadOnly || (formData.nida_number.replace(/\D/g, '').length >= 8 && formData.nida_number.startsWith(formData.dob.replace(/-/g, '')))}
             />
             <div className="space-y-2">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Gender</label>
+              <label className="text-sm font-semibold text-slate-700">Gender</label>
               <select
                 name="gender"
                 value={formData.gender}
                 onChange={handleChange}
-                className="w-full h-14 px-4 bg-slate-50 border-2 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                className="w-full h-11 px-4 bg-white border rounded-lg font-medium text-sm outline-none focus:border-primary"
                 disabled={isReadOnly}
               >
                 <option value="">Select Gender</option>
@@ -1093,9 +1093,9 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Security Training</label>
+              <label className="text-sm font-semibold text-slate-700">Security Training</label>
               <div className="flex items-center gap-4 px-2">
-                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
                   <input
                     type="checkbox"
                     checked={securityTraining.includes('k9_handler')}
@@ -1106,9 +1106,9 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
                     }}
                     disabled={isReadOnly}
                   />
-                  K-9 Handler 🐕
+                  K-9 Handler
                 </label>
-                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
                   <input
                     type="checkbox"
                     checked={securityTraining.includes('fire_safety')}
@@ -1119,7 +1119,7 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
                     }}
                     disabled={isReadOnly}
                   />
-                  Fire Safety 🔥
+                  Fire Safety
                 </label>
               </div>
             </div>
@@ -1139,40 +1139,40 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
             <InputField label="Uniform Boot Size" name="uniform_boot_size" value={formData.uniform_boot_size || ''} onChange={handleChange} placeholder="EU 38-46" disabled={isReadOnly} />
           </div>
           <div className="pt-6 border-t border-slate-100">
-            <label className="flex items-center gap-4 cursor-pointer p-4 rounded-xl border border-slate-200 hover:border-primary/50 hover:bg-slate-50 transition-all">
+            <label className="flex items-center gap-4 cursor-pointer p-4 rounded-lg border border-slate-200 hover:border-primary/50 hover:bg-slate-50 transition-all">
               <input type="checkbox" name="is_armed" checked={formData.is_armed} onChange={handleChange} className="w-6 h-6 rounded border-slate-300 text-primary focus:ring-primary" disabled={isReadOnly} />
               <div>
-                <span className="block text-sm font-black uppercase text-slate-800 tracking-wide">Armed Guard Certified</span>
-                <span className="block text-xs text-slate-400 mt-1">Check this if you possess valid weapon handling certification</span>
+                <span className="block text-sm font-semibold text-slate-800">Armed Guard Certified</span>
+                <span className="block text-xs text-slate-500 mt-1">Check this if you possess valid weapon handling certification</span>
               </div>
             </label>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <InputField label="Bank Account Number" name="bank_account_number" value={formData.bank_account_number || ''} onChange={handleChange} placeholder="1234-5678-..." disabled={isReadOnly} />
-            <label className="flex items-center gap-4 cursor-pointer p-4 rounded-xl border border-slate-200 hover:border-primary/50 hover:bg-slate-50 transition-all">
+            <label className="flex items-center gap-4 cursor-pointer p-4 rounded-lg border border-slate-200 hover:border-primary/50 hover:bg-slate-50 transition-all">
               <input type="checkbox" name="previous_experience" checked={formData.previous_experience} onChange={handleChange} className="w-6 h-6 rounded border-slate-300 text-primary focus:ring-primary" disabled={isReadOnly} />
               <div>
-                <span className="block text-sm font-black uppercase text-slate-800 tracking-wide">Previous Experience</span>
-                <span className="block text-xs text-slate-400 mt-1">Toggle on if previously employed; provide supporting documents</span>
+                <span className="block text-sm font-semibold text-slate-800">Previous Experience</span>
+                <span className="block text-xs text-slate-500 mt-1">Toggle on if previously employed; provide supporting documents</span>
               </div>
             </label>
           </div>
 
           {formData.previous_experience && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-top-4 duration-500 bg-slate-50/50 p-6 rounded-3xl border border-slate-100">
+            <div className="space-y-5 animate-in fade-in slide-in-from-top-4 duration-500 bg-slate-50/50 p-6 rounded-2xl border border-slate-100">
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2">
                   <div className="p-2 bg-primary/10 rounded-lg text-primary">
                     <Briefcase className="w-4 h-4" />
                   </div>
-                  <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Professional Work History</h4>
+                  <h4 className="text-xs font-semibold text-slate-500">Professional Work History</h4>
                 </div>
                 {!isReadOnly && (
                   <button
                     type="button"
                     onClick={addWorkExperience}
-                    className="text-[10px] font-black uppercase bg-primary text-white px-4 py-2 rounded-xl hover:bg-primary/90 transition-all flex items-center gap-2 shadow-sm"
+                    className="text-sm font-semibold bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary/90 transition-all flex items-center gap-2 shadow-sm"
                   >
                     <Plus className="w-3 h-3" /> Add Employer
                   </button>
@@ -1180,22 +1180,22 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
               </div>
 
               {formData.work_history.length === 0 ? (
-                <div className="p-12 border-2 border-dashed border-slate-200 rounded-3xl text-center bg-white/50">
+                <div className="p-6 border border-dashed border-slate-200 rounded-2xl text-center bg-white/50">
                   <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Briefcase className="w-6 h-6 text-slate-300" />
+                    <Briefcase className="w-6 h-6 text-slate-400" />
                   </div>
-                  <p className="text-sm font-black text-slate-400 uppercase tracking-widest">No history added</p>
-                  <p className="text-xs text-slate-400 mt-2 max-w-[200px] mx-auto leading-relaxed">Document your professional journey by adding previous employers</p>
+                  <p className="text-sm font-semibold text-slate-500">No history added</p>
+                  <p className="text-xs text-slate-500 mt-2 max-w-[200px] mx-auto leading-relaxed">Document your professional journey by adding previous employers</p>
                 </div>
               ) : (
                 <div className="space-y-4">
                   {formData.work_history.map((ex, idx) => (
-                    <div key={ex.id || idx} className="p-6 bg-white rounded-3xl border border-slate-100 shadow-sm space-y-6 relative group border-l-4 border-l-primary/30">
+                    <div key={ex.id || idx} className="p-6 bg-white rounded-2xl border border-slate-100 shadow-sm space-y-5 relative group border-l-4 border-l-primary/30">
                       {!isReadOnly && (
                         <button
                           type="button"
                           onClick={() => removeWorkExperience(idx)}
-                          className="absolute top-4 right-4 p-2 text-slate-300 hover:text-red-500 transition-colors bg-slate-50 rounded-lg"
+                          className="absolute top-4 right-4 p-2 text-slate-400 hover:text-red-500 transition-colors bg-slate-50 rounded-lg"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1283,10 +1283,10 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
           const docsProvided = coreDocs.reduce((acc, v) => acc + (v && String(v).trim() !== '' ? 1 : 0), 0);
           const docsTotal = coreDocs.length;
           return (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-8 duration-500">
+            <div className="space-y-5 animate-in fade-in slide-in-from-right-8 duration-500">
               <SectionHeader number="02" title="Core Documentation" />
               <div className="flex justify-end">
-                <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-xl border border-slate-200">Docs {docsProvided}/{docsTotal}</span>
+                <span className="text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1 rounded-xl border border-slate-200">Docs {docsProvided}/{docsTotal}</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <FileUploader label="NIDA ID Card (Front)" fileUrl={formData.nida_front_url} onUpload={(url) => handleFileChange('nida_front_url', url)} onRemove={() => handleFileChange('nida_front_url', '')} error={!!errors.nida_front_url} disabled={isReadOnly} />
@@ -1301,24 +1301,24 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
             </div>
           );
         })()}
-        <div className="space-y-8 animate-in fade-in slide-in-from-right-8 duration-500">
+        <div className="space-y-5 animate-in fade-in slide-in-from-right-8 duration-500">
           <SectionHeader number="03" title="Education History" />
-          <div className="space-y-6">
+          <div className="space-y-5">
             {formData.education_records.map((edu, index) => (
               <div key={index} className="p-6 bg-slate-50 rounded-2xl border border-slate-200 relative">
-                <button type="button" onClick={() => removeEducation(index)} className="absolute top-4 right-4 text-slate-400 hover:text-red-500 transition-colors">
+                <button type="button" onClick={() => removeEducation(index)} className="absolute top-4 right-4 text-slate-500 hover:text-red-500 transition-colors">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
                 </button>
-                <h4 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4">Record #{index + 1}</h4>
+                <h4 className="text-xs font-semibold text-slate-500 mb-4">Record #{index + 1}</h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                   <div className="space-y-2">
-                    <label htmlFor={`edu_level_${index}`} className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Level</label>
+                    <label htmlFor={`edu_level_${index}`} className="text-sm font-semibold text-slate-700">Level</label>
                     <select
                       id={`edu_level_${index}`}
                       name={`edu_level_${index}`}
                       value={edu.level}
                       onChange={(e) => updateEducation(index, 'level', e.target.value)}
-                      className={`w-full h-12 px-4 bg-white border rounded-xl font-bold text-xs uppercase outline-none ${errors[`edu_level_${index}`] ? 'border-red-300' : 'border-slate-200'}`}
+                      className={`w-full h-11 px-4 bg-white border rounded-lg font-medium text-xs outline-none ${errors[`edu_level_${index}`] ? 'border-red-300' : 'border-slate-300'}`}
                       disabled={isReadOnly}
                     >
                       <option value="">Select Level</option>
@@ -1340,14 +1340,14 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
                 </div>
               </div>
             ))}
-            <button type="button" onClick={addEducation} className="w-full py-4 bg-slate-100 text-slate-500 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-200 border-2 border-dashed border-slate-300 hover:border-slate-400 transition-all" disabled={isReadOnly}>
+            <button type="button" onClick={addEducation} className="w-full py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200 border border-dashed border-slate-300 hover:border-slate-400 transition-all" disabled={isReadOnly}>
               + Add Qualification
             </button>
           </div>
 
           <SectionHeader number="04" title="Next of Kin & Guarantors" />
           <div className="p-6 bg-blue-50/50 rounded-2xl border border-blue-100">
-            <h4 className="text-xs font-black text-primary uppercase tracking-widest mb-4">Next of Kin (Emergency)</h4>
+            <h4 className="text-xs font-semibold text-primary mb-4">Next of Kin (Emergency)</h4>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <InputField label="Full Name" name="next_of_kin_name" value={formData.next_of_kin_name} onChange={handleChange} error={errors.next_of_kin_name} />
               <InputField label="Phone" name="next_of_kin_phone" value={formData.next_of_kin_phone} onChange={handleChange} error={errors.next_of_kin_phone} disabled={isReadOnly} />
@@ -1355,20 +1355,20 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
             </div>
           </div>
 
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="flex justify-between items-center">
-              <h4 className="text-sm font-black uppercase tracking-tight text-slate-900">Guarantors ({formData.guarantors.length}/3)</h4>
-              <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-1 rounded">MINIMUM 2 REQUIRED</span>
+              <h4 className="text-sm font-semibold tracking-tight text-slate-900">Guarantors ({formData.guarantors.length}/3)</h4>
+              <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">MINIMUM 2 REQUIRED</span>
             </div>
-            {errors.guarantors && <p className="text-xs font-bold text-red-500 bg-red-50 p-3 rounded-lg border border-red-100">{errors.guarantors}</p>}
+            {errors.guarantors && <p className="text-xs font-medium text-red-500 bg-red-50 p-3 rounded-lg border border-red-100">{errors.guarantors}</p>}
 
             {formData.guarantors.map((g, index) => (
               <div key={index} className="p-6 bg-slate-50 rounded-2xl border border-slate-200 relative">
-                <button type="button" onClick={() => removeGuarantor(index)} className="absolute top-4 right-4 text-slate-400 hover:text-red-500 transition-colors" disabled={isReadOnly}>
+                <button type="button" onClick={() => removeGuarantor(index)} className="absolute top-4 right-4 text-slate-500 hover:text-red-500 transition-colors" disabled={isReadOnly}>
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
                 </button>
-                <h4 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4">Guarantor #{index + 1}</h4>
-                {errors[`guarantor_${index}`] && <p className="text-[10px] font-bold text-red-500 mb-2">Incomplete Details</p>}
+                <h4 className="text-xs font-semibold text-slate-500 mb-4">Guarantor #{index + 1}</h4>
+                {errors[`guarantor_${index}`] && <p className="text-xs font-medium text-red-500 mb-2">Incomplete Details</p>}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                   <InputField label="Full Name" name={`g_name_${index}`} value={g.name} onChange={(e) => updateGuarantor(index, 'name', e.target.value)} error={errors[`g_name_${index}`]} disabled={isReadOnly} />
                   <InputField label="Occupation / Kazi" name={`g_occ_${index}`} value={(g as any).occupation || ''} onChange={(e) => updateGuarantor(index, 'occupation', e.target.value)} disabled={isReadOnly} />
@@ -1384,14 +1384,14 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
                 </div>
               </div>
             ))}
-            <button type="button" onClick={addGuarantor} className="w-full py-4 bg-slate-100 text-slate-500 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-200 border-2 border-dashed border-slate-300 hover:border-slate-400 transition-all" disabled={isReadOnly}>
+            <button type="button" onClick={addGuarantor} className="w-full py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200 border border-dashed border-slate-300 hover:border-slate-400 transition-all" disabled={isReadOnly}>
               + Add Guarantor
             </button>
           </div>
         </div>
       </div>
 
-      <div className="flex gap-4 mt-12 pt-8 border-t border-slate-100">
+      <div className="flex gap-4 mt-5 pt-8 border-t border-slate-100">
         <button
           type="button"
           onClick={() => {
@@ -1433,7 +1433,7 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
             try { localStorage.removeItem(STORAGE_KEY); } catch { }
             (window as any).showNotification?.('success', 'Form cleared');
           }}
-          className="px-8 py-4 bg-slate-100 text-slate-500 font-black text-[10px] uppercase tracking-widest rounded-2xl hover:bg-slate-200 transition-all"
+          className="px-5 py-2.5 bg-slate-100 text-slate-500 font-semibold text-sm rounded-lg hover:bg-slate-200 transition-all"
           disabled={isLocked}
         >
           Clear
@@ -1441,13 +1441,13 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
         <button
           type="button"
           onClick={handleSave}
-          className="px-8 py-4 bg-white border border-slate-200 text-slate-700 font-black text-[10px] uppercase tracking-widest rounded-2xl hover:bg-slate-50 transition-all"
+          className="px-5 py-2.5 bg-white border border-slate-200 text-slate-700 font-semibold text-sm rounded-lg hover:bg-slate-50 transition-all"
           disabled={isLocked}
         >
           Save
         </button>
         {isLocked ? (
-          <div className="flex-grow py-4 bg-slate-50 text-slate-600 font-black text-[10px] uppercase tracking-widest rounded-2xl border border-slate-200 text-center">
+          <div className="flex-grow py-4 bg-slate-50 text-slate-600 font-semibold text-xs rounded-2xl border border-slate-200 text-center">
             Maombi yako yameshatumwa na yanahakikiwa.
           </div>
         ) : (
@@ -1455,7 +1455,7 @@ export const GuardWizard: React.FC<{ guards: Guard[], userRole: UserRole, initia
             type="submit"
             onClick={handleSubmit}
             disabled={isLocked || isSubmitting}
-            className="relative group flex-grow py-4 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-2xl hover:from-primary hover:via-primary-dark hover:to-primary-light transition-all shadow-xl active:scale-95 flex items-center justify-center gap-3 disabled:opacity-70 disabled:cursor-wait focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="relative group flex-grow py-2.5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white font-semibold text-sm rounded-lg hover:from-primary hover:via-primary-dark hover:to-primary-light transition-all flex items-center justify-center gap-3 disabled:opacity-70 disabled:cursor-wait focus:outline-none focus:ring-2 focus:ring-primary/30"
           >
             {isSubmitting ? (
               <>

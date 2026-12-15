@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import { Guard } from '../types';
 import AvatarImage from './AvatarImage';
+import { humanize, statusLabel } from './ui';
 import DocumentViewerDialog from './DocumentViewerDialog';
 
 interface GuardProfileProps {
@@ -27,15 +28,15 @@ const SectionHeader: React.FC<{ title: string; icon: React.ReactNode }> = ({ tit
     <div className="w-8 h-8 bg-primary/10 text-primary rounded-lg flex items-center justify-center">
       {icon}
     </div>
-    <h3 className="text-[11px] font-black text-slate-900 uppercase tracking-[0.2em]">{title}</h3>
+    <h3 className="text-xs font-semibold text-slate-900">{title}</h3>
     <div className="h-px flex-grow bg-slate-100" />
   </div>
 );
 
 const DetailItem: React.FC<{ label: string; value?: string | number; mono?: boolean }> = ({ label, value, mono }) => (
   <div className="flex flex-col gap-1">
-    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{label}</span>
-    <span className={`text-sm font-bold text-slate-700 ${mono ? 'font-mono' : ''}`}>
+    <span className="text-xs font-semibold text-slate-500">{label}</span>
+    <span className={`text-sm font-medium text-slate-700 ${mono ? 'tabular-nums' : ''}`}>
       {value || 'Not Disclosed'}
     </span>
   </div>
@@ -46,10 +47,10 @@ const DocumentLink: React.FC<{ label: string; url?: string; onView?: (url: strin
   return (
     <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
       <div className="flex items-center gap-3">
-        <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2-2z" /></svg>
-        <span className="text-[10px] font-bold text-slate-600 uppercase truncate">{label}</span>
+        <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2-2z" /></svg>
+        <span className="text-xs font-medium text-slate-600 truncate">{label}</span>
       </div>
-      <button onClick={() => onView && url && onView(url, label)} className="text-[10px] font-black text-primary uppercase tracking-widest hover:underline">View File</button>
+      <button onClick={() => onView && url && onView(url, label)} className="text-xs font-semibold text-primary hover:underline">View File</button>
     </div>
   );
 };
@@ -73,51 +74,51 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-2xl mx-auto space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header Summary */}
-      <div className="bg-slate-900 rounded-[2.5rem] p-8 md:p-10 text-white relative overflow-hidden shadow-2xl">
+      <div className="bg-slate-900 rounded-2xl p-6 md:p-6 text-white relative overflow-hidden shadow-2xl">
         <div className="absolute top-0 right-0 w-64 h-64 bg-primary/20 rounded-full -mr-32 -mt-32 blur-3xl" />
         <div className="relative z-10 flex items-center gap-6">
           <span className="w-20 h-20 rounded-2xl overflow-hidden border border-white/20 shadow-xl">
             {guard.passport_photo_url
               ? <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} className="w-20 h-20 object-cover" fallbackLetter={guard.full_name?.[0] || 'G'} />
-              : <div className="w-20 h-20 rounded-[2rem] bg-white text-primary flex items-center justify-center text-3xl font-black shadow-xl">{guard.full_name?.[0] || 'G'}</div>}
+              : <div className="w-20 h-20 rounded-2xl bg-white text-primary flex items-center justify-center text-2xl font-semibold shadow-xl">{guard.full_name?.[0] || 'G'}</div>}
           </span>
           <div>
-            <h2 className="text-2xl font-black uppercase tracking-tighter leading-none">{guard.full_name}</h2>
+            <h2 className="text-2xl font-semibold leading-none">{guard.full_name}</h2>
             <div className="flex items-center gap-3 mt-3">
-              <span className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted')
+              <span className={`px-3 py-1 rounded-lg text-xs font-semibold border ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted')
                 ? 'bg-red-50 text-red-600 border-red-100'
                 : 'bg-primary/20 text-primary-light border-white/10'
                 }`}>
                 {(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted') ? 'Blacklisted' : 'Active Duty'}
               </span>
-              <span className="text-[10px] font-mono text-white/40 font-bold">ID: {guard.id.slice(0, 8)}</span>
+              <span className="text-xs tabular-nums text-white/75 font-medium">ID: {guard.id.slice(0, 8)}</span>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 mt-8 pt-8 border-t border-white/5">
+        <div className="grid grid-cols-2 gap-4 mt-5 pt-8 border-t border-white/5">
           <div>
-            <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.2em] mb-1">Performance</p>
-            <p className="text-4xl font-black font-hud text-emerald-400">{guard.performance_score || 100}%</p>
+            <p className="text-xs font-semibold text-white/75 mb-1">Performance</p>
+            <p className="text-2xl font-semibold tabular-nums text-emerald-400">{guard.performance_score || 100}%</p>
             <div className="mt-3">
-              <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.2em] mb-1">Readiness</p>
-              <p className="text-xl font-black font-hud text-primary-light">{typeof guard.readiness_score === 'number' ? guard.readiness_score : 0}%</p>
+              <p className="text-xs font-semibold text-white/75 mb-1">Readiness</p>
+              <p className="text-xl font-semibold tabular-nums text-primary-light">{typeof guard.readiness_score === 'number' ? guard.readiness_score : 0}%</p>
             </div>
           </div>
           <div className="text-right">
-            <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.2em] mb-1">Status</p>
-            <p className={`text-lg font-black uppercase tracking-tight ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted') ? 'text-red-400' : 'text-white/90'
+            <p className="text-xs font-semibold text-white/75 mb-1">Status</p>
+            <p className={`text-lg font-semibold tracking-tight ${(String((guard as any)?.status || '').toLowerCase() === 'blacklist' || String((guard as any)?.status || '').toLowerCase() === 'blacklisted') ? 'text-red-400' : 'text-white/90'
               }`}>
-              {String((guard as any)?.status || 'active').replace('_', ' ')}
+              {statusLabel(guard.status || 'active')}
             </p>
           </div>
         </div>
       </div>
 
       {/* Main Dossier Content */}
-      <div className="bg-white rounded-[3rem] border border-slate-200 shadow-sm overflow-hidden p-8 md:p-12 space-y-12">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6 md:p-6 space-y-5">
 
         {/* Identity Registry */}
         <section>
@@ -127,7 +128,7 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
             <DetailItem label="Phone Number" value={guard.phone} mono />
             <DetailItem label="Date of Birth" value={guard.dob} />
             <DetailItem label="Age" value={age ? `${age} Years` : undefined} />
-            <DetailItem label="Current Shift" value={guard.current_shift?.toUpperCase() || 'NOT_ASSIGNED'} />
+            <DetailItem label="Current Shift" value={humanize(guard.current_shift) || 'Not assigned'} />
             <DetailItem label="Armed Status" value={guard.is_armed ? 'Armed' : 'Unarmed'} />
           </div>
         </section>
@@ -141,7 +142,7 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
             <DetailItem label="Boot Size" value={(guard as any)?.dossier_data?.uniform_boot_size || 'N/A'} />
           </div>
           <div className="mt-6 p-6 bg-slate-50 border border-slate-100 rounded-2xl">
-            <p className="text-[9px] font-black text-slate-500 uppercase tracking-[0.2em] mb-3">Guarantors</p>
+            <p className="text-xs font-semibold text-slate-500 mb-3">Guarantors</p>
             {Array.isArray(guard.guarantors) && guard.guarantors.length > 0 ? (
               <div className="space-y-4">
                 {guard.guarantors.map((g, i) => (
@@ -152,7 +153,7 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
                 ))}
               </div>
             ) : (
-              <p className="text-[10px] font-bold text-slate-300 uppercase tracking-widest italic">No guarantors listed.</p>
+              <p className="text-xs font-medium text-slate-400">No guarantors listed.</p>
             )}
           </div>
         </section>
@@ -161,17 +162,17 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
           <SectionHeader title="Security Training" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 6v12m6-6H6" strokeWidth="2.5" /></svg>} />
           {Array.isArray((guard as any).security_training) && (guard as any).security_training.length > 0 ? (
             <div className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
-              <p className="text-sm font-bold text-slate-700">{(guard as any).security_training.join(', ')}</p>
+              <p className="text-sm font-medium text-slate-700">{(guard as any).security_training.join(', ')}</p>
             </div>
           ) : (
-            <p className="text-[10px] font-bold text-slate-300 uppercase tracking-widest italic">No training listed.</p>
+            <p className="text-xs font-medium text-slate-400">No training listed.</p>
           )}
         </section>
 
         {/* Support Network */}
         <section>
           <SectionHeader title="Contacts" icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" strokeWidth="2.5" /></svg>} />
-          <div className="space-y-8">
+          <div className="space-y-5">
             {guard.guarantors?.map((g, i) => (
               <div key={g.id} className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-6 p-6 bg-slate-50 border border-slate-100 rounded-2xl">
                 <DetailItem label={`Guarantor #${i + 1} Name`} value={g.name} />
@@ -193,16 +194,16 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
               guard.education_history.map(edu => (
                 <div key={edu.id} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-black text-slate-900 uppercase tracking-tight">{edu.level?.replace('_', ' ')}</p>
-                    <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5 tracking-widest">Completed: {edu.year}</p>
+                    <p className="text-xs font-semibold text-slate-900 tracking-tight">{edu.level?.replace('_', ' ')}</p>
+                    <p className="text-xs font-medium text-slate-500 mt-0.5">Completed: {edu.year}</p>
                   </div>
                   {edu.weapon_proficiency === 'pass' && (
-                    <span className="text-[8px] font-black bg-emerald-100 text-emerald-700 px-2 py-1 rounded uppercase tracking-widest border border-emerald-200">Armed Certified</span>
+                    <span className="text-xs font-semibold bg-emerald-100 text-emerald-700 px-2 py-1 rounded border border-emerald-200">Armed Certified</span>
                   )}
                 </div>
               ))
             ) : (
-              <p className="text-[10px] font-bold text-slate-300 uppercase tracking-widest italic">No education history found.</p>
+              <p className="text-xs font-medium text-slate-400">No education history found.</p>
             )}
           </div>
         </section>
@@ -215,17 +216,17 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
               {(guard as any).incidents.map((inc: any) => (
                 <div key={inc.id || inc.created_at} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{inc.incident_code || inc.code || 'INCIDENT'}</span>
-                    <span className="text-[10px] font-bold text-slate-500">{new Date(inc.created_at || inc.date || new Date()).toLocaleDateString()}</span>
+                    <span className="text-xs font-semibold text-slate-500">{inc.incident_code || inc.code || 'INCIDENT'}</span>
+                    <span className="text-xs font-medium text-slate-500">{new Date(inc.created_at || inc.date || new Date()).toLocaleDateString()}</span>
                   </div>
-                  <p className="mt-2 text-sm font-bold text-slate-700">{inc.formal_report || inc.description || 'No description'}</p>
+                  <p className="mt-2 text-sm font-medium text-slate-700">{inc.formal_report || inc.description || 'No description'}</p>
                   {inc.evidence_url && (
                     <div className="mt-3 flex items-center gap-3">
-                      <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
+                      <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
                       {/\.(png|jpe?g|gif|webp)$/i.test(String(inc.evidence_url)) ? (
                         <img src={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} alt="Evidence" className="h-16 w-16 object-cover rounded-lg border border-slate-200" />
                       ) : (
-                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-[10px] font-black text-primary uppercase tracking-widest hover:underline">Download Attachment</a>
+                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-xs font-semibold text-primary hover:underline">Download Attachment</a>
                       )}
                     </div>
                   )}
@@ -237,17 +238,17 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
               {(guard as any).disciplinary_records.map((inc: any) => (
                 <div key={inc.id || inc.created_at} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{inc.incident_code || 'INCIDENT'}</span>
-                    <span className="text-[10px] font-bold text-slate-500">{new Date(inc.created_at || new Date()).toLocaleDateString()}</span>
+                    <span className="text-xs font-semibold text-slate-500">{inc.incident_code || 'INCIDENT'}</span>
+                    <span className="text-xs font-medium text-slate-500">{new Date(inc.created_at || new Date()).toLocaleDateString()}</span>
                   </div>
-                  <p className="mt-2 text-sm font-bold text-slate-700">{inc.formal_report || 'No description'}</p>
+                  <p className="mt-2 text-sm font-medium text-slate-700">{inc.formal_report || 'No description'}</p>
                   {inc.evidence_url && (
                     <div className="mt-3 flex items-center gap-3">
-                      <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
+                      <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21.44 11.05l-8.49 8.49a5 5 0 01-7.07-7.07l8.49-8.49a3 3 0 114.24 4.24l-8.49 8.49a1 1 0 01-1.41-1.41l8.49-8.49" strokeWidth="2.5" /></svg>
                       {/\.(png|jpe?g|gif|webp)$/i.test(String(inc.evidence_url)) ? (
                         <img src={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} alt="Evidence" className="h-16 w-16 object-cover rounded-lg border border-slate-200" />
                       ) : (
-                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-[10px] font-black text-primary uppercase tracking-widest hover:underline">Download Attachment</a>
+                        <a href={`https://api.amini.co.tz/uploads/${inc.evidence_url}`} target="_blank" rel="noreferrer" className="text-xs font-semibold text-primary hover:underline">Download Attachment</a>
                       )}
                     </div>
                   )}
@@ -255,7 +256,7 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
               ))}
             </div>
           ) : (
-            <p className="text-[10px] font-bold text-slate-300 uppercase tracking-widest italic">No incidents recorded.</p>
+            <p className="text-xs font-medium text-slate-400">No incidents recorded.</p>
           )}
         </section>
 
@@ -282,12 +283,12 @@ const GuardProfile: React.FC<GuardProfileProps> = ({ guard }) => {
 
         {/* Action Controls */}
         <div className="pt-10 border-t border-slate-100 flex flex-col items-center gap-6">
-          <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest text-center max-w-sm">
+          <p className="text-xs text-slate-500 font-medium text-center max-w-sm">
             To change your profile information, you must submit an update request to HR.
           </p>
           <button
             onClick={handleRequestUpdate}
-            className="w-full h-16 bg-slate-900 text-white font-black text-[10px] uppercase tracking-[0.2em] rounded-2xl hover:bg-primary transition-all active:scale-95 shadow-xl shadow-slate-200"
+            className="w-full h-11 bg-primary text-white font-semibold text-xs rounded-lg hover:bg-primary-dark transition-all shadow-slate-200"
           >
             Request Profile Update
           </button>

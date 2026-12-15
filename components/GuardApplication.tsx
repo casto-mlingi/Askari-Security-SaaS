@@ -218,9 +218,9 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
   };
 
   const inputClass = (hasError: boolean) =>
-    `w-full h-11 px-4 bg-surface-secondary border-2 rounded-xl font-medium outline-none transition-all text-sm ${hasError ? 'border-error' : 'border-border-light focus:border-primary'
+    `w-full h-11 px-4 bg-surface-secondary border rounded-lg font-medium outline-none transition-all text-sm ${hasError ? 'border-error' : 'border-border-light focus:border-primary'
     }`;
-  const labelClass = 'text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1';
+  const labelClass = 'text-xs font-semibold text-text-secondary block mb-1';
 
   return (
     <div className="desktop-application min-h-screen flex flex-col lg:flex-row lg:min-h-0 lg:h-screen" style={{ scrollBehavior: 'smooth' }}>
@@ -228,7 +228,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
       {showScrollTop && (
         <button
           onClick={scrollToTop}
-          className="fixed bottom-6 right-6 w-11 h-11 bg-primary hover:bg-primary-dark text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-300 z-50 flex items-center justify-center group"
+          className="fixed bottom-6 right-6 w-11 h-11 bg-primary hover:bg-primary-dark text-white rounded-full transition-all duration-300 z-50 flex items-center justify-center group"
           aria-label="Scroll to top"
         >
           <svg className="w-5 h-5 group-hover:scale-110 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -238,15 +238,15 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
       )}
 
       {/* Left: Branding / Hero - desktop only, fits viewport */}
-      <div className="hidden lg:flex lg:w-[420px] xl:w-[480px] flex-shrink-0 bg-gradient-to-br from-primary via-primary-dark to-primary-light flex flex-col justify-center px-10 xl:px-14 py-12 text-white relative overflow-hidden">
+      <div className="hidden lg:flex lg:w-[420px] xl:w-[480px] flex-shrink-0 bg-gradient-to-br from-primary via-primary-dark to-primary-light flex flex-col justify-center px-5 xl:px-5 py-12 text-white relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-white/5 rounded-full blur-2xl -mr-20 -mt-20" />
         <div className="relative z-10">
-          <div className="w-14 h-14 bg-white/15 backdrop-blur rounded-2xl flex items-center justify-center mb-8">
+          <div className="w-14 h-14 bg-white/15 backdrop-blur rounded-2xl flex items-center justify-center mb-5">
             <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
           </div>
-          <h1 className="text-2xl xl:text-3xl font-black uppercase tracking-tight leading-tight mb-3">
+          <h1 className="text-2xl xl:text-2xl font-semibold tracking-tight leading-tight mb-3">
             New Guard Application
           </h1>
           <p className="text-lg font-semibold text-white/90 mb-4">
@@ -255,7 +255,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
           <p className="text-sm text-white/80 leading-relaxed max-w-sm">
             Join AMINI's professional security network. Complete your application to become part of our elite team of security professionals.
           </p>
-          <div className="mt-10 flex items-center gap-2 text-white/70 text-xs font-medium">
+          <div className="mt-5 flex items-center gap-2 text-white/70 text-xs font-medium">
             <span>Scroll down to continue</span>
             <svg className="w-4 h-4 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
@@ -266,16 +266,16 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
 
       {/* Right: Form - scrollable on small viewports, fits on large */}
       <div className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-background">
-        <div className="flex-1 flex flex-col justify-center px-4 py-8 lg:py-10 lg:px-12 xl:px-20 max-w-2xl mx-auto w-full">
-          <div className="w-full bg-surface rounded-2xl border border-border shadow-sm p-6 lg:p-8 my-auto">
-            <div className="flex flex-col items-center mb-8">
+        <div className="flex-1 flex flex-col justify-center px-4 py-8 lg:py-10 lg:px-5 xl:px-20 max-w-2xl mx-auto w-full">
+          <div className="w-full bg-surface rounded-2xl border border-border shadow-sm p-6 lg:p-6 my-auto">
+            <div className="flex flex-col items-center mb-5">
               <div className="w-16 h-16 bg-primary border border-primary-dark rounded-2xl flex items-center justify-center mb-6 shadow-sm">
                 <svg className="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" /></svg>
               </div>
-              <h2 className="text-xl font-black text-primary uppercase tracking-tight leading-none text-center">New Guard Application</h2>
+              <h2 className="text-xl font-semibold text-primary tracking-tight leading-none text-center">New Guard Application</h2>
               <p className="text-text-muted text-xs mt-1">Create Your Account</p>
             </div>
-            <form onSubmit={handleSubmit} noValidate className="space-y-6">
+            <form onSubmit={handleSubmit} noValidate className="space-y-5">
               <div className="space-y-4">
                 <div className="space-y-1.5">
                   <label className={labelClass}>Full Name</label>
@@ -286,7 +286,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
                     value={formData.full_name}
                     onChange={e => handleInputChange('full_name', e.target.value)}
                   />
-                  {errors.full_name && <p className="text-red-600 text-xs font-bold mt-1">{errors.full_name}</p>}
+                  {errors.full_name && <p className="text-red-600 text-xs font-medium mt-1">{errors.full_name}</p>}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -302,7 +302,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
                       value={formData.phone}
                       onChange={e => handleInputChange('phone', e.target.value)}
                     />
-                    {errors.phone && <p className="text-red-600 text-xs font-bold mt-1">{errors.phone}</p>}
+                    {errors.phone && <p className="text-red-600 text-xs font-medium mt-1">{errors.phone}</p>}
                   </div>
                 </div>
 
@@ -319,7 +319,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
                       value={formData.email}
                       onChange={e => handleInputChange('email', e.target.value)}
                     />
-                    {errors.email && <p className="text-red-600 text-xs font-bold mt-1">{errors.email}</p>}
+                    {errors.email && <p className="text-red-600 text-xs font-medium mt-1">{errors.email}</p>}
                   </div>
                   <div className="space-y-1.5">
                     <label className={labelClass}>Create Password</label>
@@ -332,7 +332,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
                       value={formData.password}
                       onChange={e => handleInputChange('password', e.target.value)}
                     />
-                    {errors.password && <p className="text-red-600 text-xs font-bold mt-1">{errors.password}</p>}
+                    {errors.password && <p className="text-red-600 text-xs font-medium mt-1">{errors.password}</p>}
                   </div>
                   <div className="space-y-1.5 md:col-span-2">
                     <label className={labelClass}>Confirm Password</label>
@@ -344,7 +344,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
                       value={formData.confirm_password}
                       onChange={e => handleInputChange('confirm_password', e.target.value)}
                     />
-                    {errors.confirm_password && <p className="text-red-600 text-xs font-bold mt-1">{errors.confirm_password}</p>}
+                    {errors.confirm_password && <p className="text-red-600 text-xs font-medium mt-1">{errors.confirm_password}</p>}
                   </div>
                 </div>
               </div>
@@ -352,10 +352,10 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-3.5 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-lg hover:shadow-xl flex items-center justify-center gap-2 mt-6 transition-all active:scale-[0.98] cursor-pointer"
+                className="w-full py-3.5 bg-primary hover:bg-primary-dark text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2 mt-6 transition-all active:scale-[0.98] cursor-pointer"
               >
                 {isSubmitting ? (
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <div className="w-5 h-5 border border-white/30 border-t-white rounded-full animate-spin" />
                 ) : (
                   <>
                     Create Account
@@ -367,7 +367,7 @@ const GuardApplication: React.FC<GuardApplicationProps> = ({ onComplete, onBackT
               <button
                 type="button"
                 onClick={onBackToLogin}
-                className="w-full text-xs font-black text-primary uppercase tracking-widest hover:text-primary-dark transition-colors py-2 flex items-center justify-center gap-2"
+                className="w-full text-xs font-semibold text-primary hover:text-primary-dark transition-colors py-2 flex items-center justify-center gap-2"
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M11 7l-5 5m0 0l5 5m-5-5h12" strokeWidth="2.5" /></svg>
                 Return to Login

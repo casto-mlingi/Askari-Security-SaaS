@@ -48,8 +48,8 @@ const PerformanceCircle: React.FC<PerformanceCircleProps> = ({ score = 0, size =
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-        <span className="text-[11px] font-black font-hud text-slate-900 tracking-tighter shadow-sm">{s}</span>
-        <span className="text-[6px] font-black text-slate-400 uppercase tracking-tighter">PTS</span>
+        <span className="text-xs font-semibold tabular-nums text-slate-900 shadow-sm">{s}</span>
+        <span className="text-[6px] font-semibold text-slate-500">PTS</span>
       </div>
     </div>
   );

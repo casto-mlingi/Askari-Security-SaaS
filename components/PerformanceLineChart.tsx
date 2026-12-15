@@ -85,7 +85,7 @@ const PerformanceLineChart: React.FC<Props> = ({ guards, incidents, attendanceLo
   return (
     <div className="w-full h-full min-h-[300px] md:min-h-[340px] relative">
       {/* Legend */}
-      <div className="static md:absolute md:top-0 md:right-0 z-10 flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4 text-[9px] sm:text-[10px] font-black uppercase tracking-[0.2em] mb-3 md:mb-0 px-1">
+      <div className="static md:absolute md:top-0 md:right-0 z-10 flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4 text-xs sm:text-xs font-semibold mb-3 md:mb-0 px-1">
         <div className="flex items-center gap-2">
             <div className="w-3 h-3 bg-primary rounded-sm" />
             <span className="text-slate-500">Performance</span>
@@ -117,7 +117,7 @@ const PerformanceLineChart: React.FC<Props> = ({ guards, incidents, attendanceLo
           return (
             <g key={v}>
               <line x1={padding} y1={y} x2={width - padding} y2={y} stroke="#f1f4f9" strokeWidth="1" />
-              <text x={padding - 10} y={y + 3} textAnchor="end" className="fill-slate-300 text-[8px] font-black font-hud">{v}%</text>
+              <text x={padding - 10} y={y + 3} textAnchor="end" className="fill-slate-300 text-xs font-semibold tabular-nums">{v}%</text>
             </g>
           );
         })}
@@ -216,7 +216,7 @@ const PerformanceLineChart: React.FC<Props> = ({ guards, incidents, attendanceLo
             y={height - padding + 20}
             textAnchor="middle"
             transform={`rotate(-45 ${getX(i)} ${height - padding + 20})`}
-            className="md:hidden fill-slate-400 text-[10px] font-black tracking-widest uppercase"
+            className="md:hidden fill-slate-400 text-xs font-semibold"
           >
             {day}
           </text>
@@ -228,7 +228,7 @@ const PerformanceLineChart: React.FC<Props> = ({ guards, incidents, attendanceLo
             x={getX(i)}
             y={height - padding + 20}
             textAnchor="middle"
-            className="hidden md:block fill-slate-400 text-[9px] font-black tracking-widest uppercase"
+            className="hidden md:block fill-slate-400 text-xs font-semibold"
           >
             {day}
           </text>

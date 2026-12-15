@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Guard, Profile, UserRole } from '../types';
 import { api } from '../services/api';
-import AvatarImage from './AvatarImage';
+import { ageFrom, formatDate, Initial, Modal, PageHeader, ScoreBar } from './ui';
+import { Column, DataTable, FilterBar, useDataFilter } from './ui/filters';
 
 interface WaitForApprovalProps {
   guards: Guard[];
@@ -15,7 +16,7 @@ interface WaitForApprovalProps {
 const WaitForApproval: React.FC<WaitForApprovalProps> = ({ guards, currentUser, onOpenDossier, onApproved, onRequestedEdit, computeReadiness }) => {
   const isPrivileged = currentUser?.role === UserRole.SYSTEM_HR || currentUser?.role === UserRole.SUPER_ADMIN;
   const applicants = useMemo(() => {
-    return guards.filter(g => String((g as any)?.status || '').toLowerCase() === 'submitted_application');
+    return guards.filter(g => ['submitted_application', 'pending_approval'].includes(String((g as any)?.status || '').toLowerCase()));
   }, [guards]);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [selectedForEdit, setSelectedForEdit] = useState<Guard | null>(null);
@@ -71,106 +72,46 @@ const WaitForApproval: React.FC<WaitForApprovalProps> = ({ guards, currentUser, 
     }
   };
 
-  const ageOf = (dob?: string | null) => {
-    if (!dob) return null;
-    try {
-      const d = new Date(dob);
-      const now = new Date();
-      let age = now.getFullYear() - d.getFullYear();
-      const m = now.getMonth() - d.getMonth();
-      if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age--;
-      return age;
-    } catch { return null; }
-  };
+  const readiness = (g: Guard) => (computeReadiness ? computeReadiness(g) : Number(g.readiness_score || 0));
+  const f = useDataFilter<Guard>(applicants, {
+    id: 'approvals',
+    search: g => `${g.full_name} ${g.nida_number} ${g.phone || ''}`,
+    facets: [
+      { key: 'ready', label: 'Readiness', get: g => (readiness(g) >= 100 ? 'complete' : 'missing'), format: v => (v === 'complete' ? 'Complete' : 'Something missing') },
+      { key: 'training', label: 'Training', get: g => (g.security_training?.length ? g.security_training : ['none']), format: v => ({ k9_handler: 'K-9 handler', fire_safety: 'Fire safety' } as Record<string, string>)[v] || 'None' },
+    ],
+    date: { label: 'Applied', get: g => g.created_at },
+    sorts: [
+      { key: 'applied', label: 'Date applied', get: g => g.created_at },
+      { key: 'name', label: 'Name', get: g => g.full_name },
+      { key: 'ready', label: 'Readiness', get: readiness, desc: true },
+    ],
+  });
+  const columns: Column<Guard>[] = [
+    { key: 'name', header: 'Applicant', sort: 'name', mobile: 'title', cell: g => <div className="flex items-center gap-3"><Initial name={g.full_name} /><div><button type="button" className="font-semibold text-left hover:text-primary hover:underline" onClick={() => onOpenDossier?.(g)}>{g.full_name}</button><p className="text-sm text-slate-600 tabular-nums whitespace-nowrap">{g.nida_number}</p></div></div> },
+    { key: 'phone', header: 'Phone', cell: g => g.phone || 'Not given' },
+    { key: 'age', header: 'Age', cell: g => ageFrom(g.dob) ?? 'Not given' },
+    { key: 'ready', header: 'Readiness', sort: 'ready', cell: g => <ScoreBar value={readiness(g)} /> },
+    { key: 'applied', header: 'Applied', sort: 'applied', cell: g => formatDate(g.created_at) },
+    { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: g => isPrivileged ? <div className="flex flex-wrap @min-[54rem]:flex-nowrap @min-[54rem]:justify-end gap-2">
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setSelectedForEdit(g); setEditModalOpen(true); }}>Request edit</button>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => handleApprove(g)}>Approve</button>
+    </div> : null },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="bg-white p-6 rounded-[2.5rem] border border-slate-200">
-        <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Applicants awaiting HR approval</p>
-      </div>
-
-      {applicants.length === 0 ? (
-        <div className="py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-          <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No applicants pending approval</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {applicants.map(g => (
-            <div key={g.id} className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm hover:shadow-xl transition-all group">
-              <div className="flex items-start mb-6">
-                <div
-                  className="flex items-center gap-4 cursor-pointer"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onOpenDossier?.(g)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onOpenDossier?.(g); }}
-                >
-                  <AvatarImage filename={g.passport_photo_url} alt={g.full_name} fallbackLetter={g.full_name?.[0] || 'G'} className="w-14 h-14 rounded-full object-cover border border-slate-200" />
-                  <div>
-                    <h4 className="font-black text-slate-900 uppercase tracking-tight text-lg leading-none">{g.full_name}</h4>
-                    <p className="text-xs text-slate-500">{g.nida_number}</p>
-                    <div className="mt-1 flex items-center gap-2">
-                      {typeof computeReadiness === 'function' && (
-                        <div className="px-3 py-1 bg-slate-50 border border-slate-200 rounded-xl text-[10px] font-black uppercase tracking-widest">
-                          {computeReadiness(g)}%
-                        </div>
-                      )}
-                      <div className="px-3 py-1 bg-slate-50 border border-slate-200 rounded-xl text-[10px] font-black uppercase tracking-widest">
-                        {ageOf(g.dob) ? `${ageOf(g.dob)} yrs` : 'Age N/A'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between"><span>Phone</span><span className="font-black text-slate-700 font-mono">{g.phone || 'N/A'}</span></div>
-                <div className="flex justify-between"><span>Address</span><span className="font-black text-slate-700">{(g as any).physical_address || 'N/A'}</span></div>
-                <div className="flex justify-between"><span>Emergency</span><span className="font-black text-slate-700">
-                  {((g as any).emergency_contact_name || (g as any).dossier_data?.emergency_contact || (g as any).emergency_contact || 'N/A')}
-                  {(g as any).emergency_contact_phone ? ` • ${(g as any).emergency_contact_phone}` : ''}
-                </span></div>
-                <div className="flex justify-between"><span>Skill: K-9 Handler</span><span className="font-black text-slate-700">{Array.isArray(g.security_training) && g.security_training.includes('k9_handler') ? '✓' : 'NA'}</span></div>
-                <div className="flex justify-between"><span>Skill: Fire Safety</span><span className="font-black text-slate-700">{Array.isArray(g.security_training) && g.security_training.includes('fire_safety') ? '✓' : 'NA'}</span></div>
-              </div>
-              {/* details moved to Applicant Disclosure (View Dossier) for a cleaner card */}
-              {isPrivileged && (
-                <div className="mt-6 space-y-3">
-                  <div className="flex gap-3">
-                    <button onClick={() => handleApprove(g)} className="flex-1 py-3 bg-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-primary transition-all shadow-lg">
-                      Approve to Marketplace
-                    </button>
-                    <button onClick={() => { setSelectedForEdit(g); setEditModalOpen(true); }} className="flex-1 py-3 bg-white border border-slate-200 text-slate-700 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-50 transition-all">
-                      Request Edit
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+    <div className="space-y-5">
+      <PageHeader title="Wait for approval" description="Approving an applicant puts them in the marketplace for companies to hire." />
+      <FilterBar f={f} placeholder="Search name, NIDA number or phone" />
+      <DataTable f={f} columns={columns} rowKey={g => g.id} noun="applicants" emptyTitle="No applicants waiting" emptyHint="New applications appear here as soon as they are submitted." />
       {editModalOpen && selectedForEdit && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl p-6 w-full max-w-md border border-slate-200 space-y-4">
-            <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Private Note to Applicant</p>
-            <textarea
-              value={editNote}
-              onChange={(e) => setEditNote(e.target.value)}
-              placeholder="Write instructions for the applicant..."
-              className="w-full h-28 px-4 py-3 bg-slate-50 border-2 rounded-xl text-sm outline-none focus:border-primary"
-            />
-            <div className="flex gap-3">
-              <button onClick={() => setEditModalOpen(false)} className="flex-1 py-3 bg-white border border-slate-200 text-slate-700 font-black text-[10px] uppercase tracking-widest rounded-xl">
-                Cancel
-              </button>
-              <button onClick={handleRequestEdit} className="flex-1 py-3 bg-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-xl">
-                Save & Unlock
-              </button>
-            </div>
-          </div>
-        </div>
+        <Modal title="Request edit" description={`${selectedForEdit.full_name} will see this note and can change their application.`} onClose={() => setEditModalOpen(false)} footer={<>
+          <button type="button" className="btn btn-secondary" onClick={() => setEditModalOpen(false)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={!editNote.trim()} onClick={handleRequestEdit}>Send and unlock</button>
+        </>}>
+          <label className="block"><span className="field-label">What needs to change?</span><textarea rows={4} className="field" value={editNote} onChange={e => setEditNote(e.target.value)} /></label>
+        </Modal>
       )}
-      {/* Inline document preview removed; use View Dossier */}
     </div>
   );
 };

@@ -27,41 +27,21 @@ const DBStatus: React.FC = () => {
   }, []);
 
   const colorMap = {
-    online: 'bg-emerald-500',
+    online: 'bg-emerald-600',
     weak: 'bg-amber-500',
-    offline: 'bg-rose-500'
-  };
-
-  const shadowMap = {
-    online: 'shadow-[0_0_12px_rgba(16,185,129,0.4)]',
-    weak: 'shadow-[0_0_12px_rgba(245,158,11,0.4)]',
-    offline: 'shadow-[0_0_12px_rgba(244,63,94,0.4)]'
+    offline: 'bg-red-600'
   };
 
   const labelMap = {
-    online: 'DB Live',
-    weak: 'Weak Link',
-    offline: 'Disconnected'
+    online: 'Connected',
+    weak: 'Slow connection',
+    offline: 'Offline'
   };
 
   return (
-    <div className="flex items-center gap-3 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full transition-all duration-500">
-      <div className="relative">
-        <div className={`w-2 h-2 rounded-full ${colorMap[status]} ${shadowMap[status]} animate-pulse`} />
-        {status === 'online' && (
-          <div className="absolute inset-0 w-2 h-2 rounded-full bg-emerald-400 animate-ping opacity-20" />
-        )}
-      </div>
-      <div className="flex flex-col">
-        <span className="text-[9px] font-black uppercase tracking-[0.1em] text-slate-500 leading-none">
-          {labelMap[status]}
-        </span>
-        {status === 'online' && latency !== null && (
-          <span className="text-[8px] font-bold text-slate-400 leading-none mt-0.5">
-            {latency}ms
-          </span>
-        )}
-      </div>
+    <div role="status" className="flex items-center gap-2 px-2 text-sm text-slate-600 whitespace-nowrap" title={latency !== null ? `Server replied in ${latency} ms` : undefined}>
+      <span className={`w-2 h-2 rounded-full ${colorMap[status]}`} />
+      {labelMap[status]}
     </div>
   );
 };

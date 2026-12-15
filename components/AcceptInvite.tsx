@@ -57,8 +57,8 @@ const AcceptInvite: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="bg-surface rounded-2xl border border-border shadow-sm p-8 w-full max-w-md text-center">
-          <p className="text-sm font-bold text-text-muted">Verifying invitation...</p>
+        <div className="bg-surface rounded-2xl border border-border shadow-sm p-6 w-full max-w-md text-center">
+          <p className="text-sm font-medium text-text-muted">Verifying invitation...</p>
         </div>
       </div>
     );
@@ -66,50 +66,50 @@ const AcceptInvite: React.FC = () => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <div className="bg-surface rounded-2xl border border-border shadow-sm p-8 w-full max-w-md">
+      <div className="bg-surface rounded-2xl border border-border shadow-sm p-6 w-full max-w-md">
         <div className="mb-6">
-          <h1 className="text-xl font-black text-primary uppercase tracking-tight">Accept Invitation</h1>
+          <h1 className="text-xl font-semibold text-primary tracking-tight">Accept Invitation</h1>
           <p className="text-xs text-text-muted mt-1">{sessionEmail ? `Invited as ${sessionEmail}` : 'Complete your account setup'}</p>
         </div>
         {error && (
-          <div className="mb-6 p-4 bg-error/10 border-2 border-error/30 rounded-xl text-error text-sm font-bold">
+          <div className="mb-6 p-4 bg-error/10 border border-error/30 rounded-xl text-error text-sm font-medium">
             {error}
           </div>
         )}
         <form className="space-y-5" onSubmit={handleSubmit} noValidate>
           <div>
-            <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">New Password</label>
+            <label className="text-sm font-semibold text-text-secondary block mb-1">New Password</label>
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full h-11 px-4 bg-surface-secondary border-2 rounded-xl font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
+              className="w-full h-11 px-4 bg-surface-secondary border rounded-lg font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">Confirm Password</label>
+            <label className="text-sm font-semibold text-text-secondary block mb-1">Confirm Password</label>
             <input
               type="password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               placeholder="••••••••"
-              className="w-full h-11 px-4 bg-surface-secondary border-2 rounded-xl font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
+              className="w-full h-11 px-4 bg-surface-secondary border rounded-lg font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">Full Name (optional)</label>
+            <label className="text-sm font-semibold text-text-secondary block mb-1">Full Name (optional)</label>
             <input
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Your name"
-              className="w-full h-11 px-4 bg-surface-secondary border-2 rounded-xl font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
+              className="w-full h-11 px-4 bg-surface-secondary border rounded-lg font-medium outline-none transition-all text-sm border-border-light focus:border-primary"
             />
           </div>
           <button
             type="submit"
-            className="w-full py-3.5 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-lg hover:shadow-xl flex items-center justify-center gap-2 mt-4 transition-all active:scale-[0.98]"
+            className="w-full py-3.5 bg-primary hover:bg-primary-dark text-white rounded-lg font-medium text-sm flex items-center justify-center gap-2 mt-4 transition-all active:scale-[0.98]"
           >
             Save And Continue
           </button>

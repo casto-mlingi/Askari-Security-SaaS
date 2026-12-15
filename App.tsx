@@ -21,7 +21,9 @@ import InterviewReport from './components/InterviewReport';
 import ApplicantDashboard from './components/ApplicantDashboard';
 import GuardOperations from './components/GuardOperations';
 import GuardProfile from './components/GuardProfile';
-import PerformanceLineChart from './components/PerformanceLineChart';
+import Dashboard from './components/Dashboard';
+import { canOpen } from './components/navigation';
+import { FindItem } from './components/QuickFind';
 import NoticeBoard from './components/NoticeBoard';
 import WaitForApproval from './components/WaitForApproval';
 import ForensicDisclosure from './components/ForensicDisclosure';
@@ -37,7 +39,7 @@ import { Guard, Profile, UserRole, Company, Site, IncidentReport, DisciplinaryCo
 const App: React.FC = () => {
 
   // --- Global State ---
-  const [user, setUser] = useState<Profile | Guard | null>(null);
+  const [account, setUser] = useState<Profile | Guard | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedGuardForAudit, setSelectedGuardForAudit] = useState<Guard | null>(null);
   const [showGuardApplication, setShowGuardApplication] = useState(false);
@@ -78,6 +80,16 @@ const App: React.FC = () => {
   const [resubmitRequests, setResubmitRequests] = useState<any[]>([]);
   const [dbCompanyId, setDbCompanyId] = useState<string | undefined>(undefined);
   const [blacklistedGuards, setBlacklistedGuards] = useState<Guard[]>([]);
+  // The server signs an active guard in with role "guard" and only a few fields.
+  // The guard screens need the guard record itself, so swap it in once it has loaded.
+  const user = useMemo<Profile | Guard | null>(() => {
+    if (!account || String((account as any).role || '').toLowerCase() !== 'guard') return account;
+    const { role, ...basics } = account as any;
+    return {
+      education_history: [], guarantors: [], work_history: [], status: 'active', ...basics,
+      ...(guards.find(g => g.id === account.id) || {})
+    } as Guard;
+  }, [account, guards]);
   const [redAlerts, setRedAlerts] = useState<Array<{ guard_id: string; full_name: string; company_name: string | null; incident_description?: string | null }>>([]);
 
   // --- 1. STRICT DATA FETCHING ---
@@ -256,7 +268,7 @@ const App: React.FC = () => {
         const arr = (r?.data || []) as any[];
         setRedAlerts(arr);
         if (arr.length > 0) {
-          (window as any).showNotification?.('error', `🚨 Red Alerts: ${arr.length} high-risk guard(s)`);
+          (window as any).showNotification?.('error', `${arr.length} high-risk guard${arr.length === 1 ? '' : 's'} to review`);
         }
       } catch { }
     };
@@ -271,7 +283,7 @@ const App: React.FC = () => {
       const list = (guards || []).filter(g => {
         const s = String((g as any)?.status || '').toLowerCase();
         const hasNoCompany = !g?.company_id || g?.company_id === '';
-        return hasNoCompany && s === 'pending_approval';
+        return hasNoCompany && (s === 'pending_approval' || s === 'submitted_application');
       });
       return list;
     }
@@ -365,6 +377,20 @@ const App: React.FC = () => {
 
   const [selectedGuardForIntake, setSelectedGuardForIntake] = useState<Guard | null>(null);
 
+  const openGuard = useCallback(async (g: Guard) => {
+    const res = await api.get<Guard>(`/guards/${g.id}`);
+    setSelectedGuardForAudit(res?.data || g);
+  }, []);
+
+  const findItems = useMemo<FindItem[]>(() => {
+    const siteName = (id?: string) => sites.find(x => x.id === id)?.name;
+    return [
+      ...filteredGuards.map(g => ({ id: g.id, title: g.full_name || 'Guard', detail: [g.nida_number, siteName(g.current_site_id)].filter(Boolean).join(', '), kind: 'Guard' as const, open: () => { openGuard(g); } })),
+      ...(canOpen(userRole, 'sites') ? filteredSites.map(x => ({ id: x.id, title: x.name, detail: companies.find(c => c.id === x.company_id)?.name || '', kind: 'Site' as const, open: () => setActiveTab('sites') })) : []),
+      ...(canOpen(userRole, 'companies') ? companies.map(c => ({ id: c.id, title: c.name, detail: c.contact_email || '', kind: 'Company' as const, open: () => setActiveTab('companies') })) : []),
+    ];
+  }, [filteredGuards, filteredSites, companies, sites, userRole, openGuard]);
+
   // --- Actions ---
 
   const handleLogin = (loggedInUser: Profile | Guard) => {
@@ -448,9 +474,10 @@ const App: React.FC = () => {
       if (roleText === 'applicant') {
         setActiveTab('profile-update');
       } else {
-        setActiveTab('vetting');
+        const home = canOpen(roleText, 'vetting') ? 'vetting' : 'overview';
+        setActiveTab(home);
         try {
-          if (typeof window !== 'undefined') {
+          if (home === 'vetting' && typeof window !== 'undefined') {
             window.location.hash = '#vetting';
           }
         } catch { }
@@ -825,7 +852,7 @@ const App: React.FC = () => {
   };
 
   const handleAddCompany = (company: any) => {
-    const newCompany: Company = { ...company, id: `c-${Date.now()}`, is_active: true, created_at: new Date().toISOString() };
+    const newCompany: Company = { is_active: true, created_at: new Date().toISOString(), ...company, id: company.id || `c-${Date.now()}` };
     setCompanies(prev => [...prev, newCompany]);
   };
 
@@ -834,7 +861,7 @@ const App: React.FC = () => {
   };
 
   const handleAddStaff = (staff: any) => {
-    const newStaff: Profile = { ...staff, id: `p-${Date.now()}`, is_active: true, created_at: new Date().toISOString() };
+    const newStaff: Profile = { is_active: true, created_at: new Date().toISOString(), ...staff, id: staff.id || `p-${Date.now()}` };
     setProfiles(prev => [...prev, newStaff]);
   };
 
@@ -893,95 +920,35 @@ const App: React.FC = () => {
         currentUser={user}
         unreadAlertsCount={unreadAlertsCount}
         noticesPublicCount={filteredAnnouncements.length}
+        findItems={findItems}
       >
         {!isGuard && !isApplicant && (
           <>
             {activeTab === 'overview' && (
-              <div className="space-y-16 animate-in fade-in duration-700">
-                <div className="bg-slate-900 rounded-[2.5rem] p-12 text-white shadow-2xl relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-primary/20 rounded-full blur-3xl -mr-40 -mt-40 pointer-events-none" />
-                  <div className="relative z-10">
-                    <h1 className="text-3xl sm:text-4xl md:text-5xl font-black uppercase tracking-tight leading-none mb-8">
-                      Dashboard <br />
-                      <span className="text-primary text-2xl sm:text-3xl md:text-4xl">Overview</span>
-                    </h1>
-                    <div className="grid grid-cols-2 gap-4 sm:gap-6">
-                      <div className="bg-white/10 rounded-2xl p-4 sm:p-6 backdrop-blur-sm">
-                        <p className="text-xs sm:text-sm font-bold text-white/60 uppercase">Active Guards</p>
-                        <p className="text-2xl sm:text-3xl lg:text-4xl font-black text-white mt-2">{filteredGuards.filter(g => String((g as any)?.status || '').toLowerCase() === 'active').length}</p>
-                      </div>
-                      <div className="bg-white/10 rounded-2xl p-4 sm:p-6 backdrop-blur-sm">
-                        <p className="text-xs sm:text-sm font-bold text-white/60 uppercase">Total Sites</p>
-                        <p className="text-2xl sm:text-3xl lg:text-4xl font-black text-white mt-2">{filteredSites.length}</p>
-                      </div>
-                      <div className="bg-white/10 rounded-2xl p-4 sm:p-6 backdrop-blur-sm">
-                        <p className="text-xs sm:text-sm font-bold text-white/60 uppercase">Incidents</p>
-                        <p className="text-2xl sm:text-3xl lg:text-4xl font-black text-white mt-2">{filteredIncidents.length}</p>
-                      </div>
-                      <div className="bg-white/10 rounded-2xl p-4 sm:p-6 backdrop-blur-sm">
-                        <p className="text-xs sm:text-sm font-bold text-white/60 uppercase">Pending Leave</p>
-                        <p className="text-2xl sm:text-3xl lg:text-4xl font-black text-white mt-2">{filteredLeaveRequests.filter(r => r.status === 'pending').length}</p>
-                      </div>
-                    </div>
-                    {userRole === UserRole.SUPER_ADMIN && redAlerts.length > 0 && (
-                      <div className="mt-6 space-y-3">
-                        <div className="flex items-center gap-2">
-                          <span className="text-red-500 text-xl">🚨</span>
-                          <p className="text-[10px] font-black uppercase tracking-widest text-red-100">Red Alert — High-Risk Guards (Last 30 Days)</p>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {redAlerts.map(a => (
-                            <div key={a.guard_id} className="border-2 border-red-500 animate-pulse rounded-2xl bg-white text-slate-900 p-5 shadow-xl flex items-start justify-between gap-4">
-                              <div>
-                                <h4 className="font-black uppercase tracking-tight leading-none">{a.full_name}</h4>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mt-1">{a.company_name || 'Unassigned'}</p>
-                                <p className="mt-2 text-xs text-slate-700">{a.incident_description || 'Most recent incident'}</p>
-                              </div>
-                              <div className="flex flex-col gap-2">
-                                <button
-                                  onClick={() => {
-                                    const guard = guards.find(x => x.id === a.guard_id);
-                                    if (guard) setSelectedGuardForAudit(guard);
-                                  }}
-                                  className="px-3 py-2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded-lg"
-                                >
-                                  Review Details
-                                </button>
-                                <button
-                                  onClick={async () => {
-                                    try {
-                                      await api.patch('/guards/' + a.guard_id, { status: 'blacklisted' });
-                                      setGuards(prev => prev.map(g => g.id === a.guard_id ? { ...g, status: 'blacklisted', current_site_id: null, assigned_supervisor_id: null } : g));
-                                      setRedAlerts(prev => prev.filter(x => x.guard_id !== a.guard_id));
-                                      (window as any).showNotification?.('error', 'Guard immediately blacklisted.');
-                                    } catch {
-                                      setGuards(prev => prev.map(g => g.id === a.guard_id ? { ...g, status: 'blacklisted', current_site_id: null, assigned_supervisor_id: null } : g));
-                                      (window as any).showNotification?.('warning', 'Offline: blacklisted saved locally.');
-                                    }
-                                  }}
-                                  className="px-3 py-2 bg-red-600 text-white text-[10px] font-black uppercase tracking-widest rounded-lg"
-                                >
-                                  Immediate Blacklist
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <div className="mt-8 bg-white rounded-[2rem] p-6 text-slate-900">
-                      <h3 className="text-sm font-black uppercase tracking-widest mb-4">Fleet-Wide Metrics</h3>
-                      <PerformanceLineChart
-                        guards={filteredGuards}
-                        incidents={filteredIncidents}
-                        attendanceLogs={attendanceLogs}
-                        userRole={userRole}
-                        companyId={userCompanyId}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <Dashboard
+                guards={filteredGuards}
+                sites={filteredSites}
+                incidents={filteredIncidents}
+                disciplinaryCodes={disciplinaryCodes}
+                leaveRequests={filteredLeaveRequests}
+                profiles={profiles}
+                companies={companies}
+                redAlerts={redAlerts}
+                userRole={userRole}
+                loading={loading}
+                onOpenGuard={openGuard}
+                onNavigate={setActiveTab}
+                onBlacklist={async (guardId) => {
+                  const res = await api.patch('/guards/' + guardId, { status: 'blacklisted' });
+                  if (res.error) {
+                    (window as any).showNotification?.('error', `Not blacklisted: ${res.error}`);
+                    return;
+                  }
+                  setGuards(prev => prev.map(g => g.id === guardId ? { ...g, status: 'blacklisted', current_site_id: null, assigned_supervisor_id: null } as any : g));
+                  setRedAlerts(prev => prev.filter(x => x.guard_id !== guardId));
+                  (window as any).showNotification?.('success', 'Guard blacklisted.');
+                }}
+              />
             )}
 
             {activeTab === 'intake' && (userRole === UserRole.HR_OFFICER || userRole === UserRole.COMPANY_ADMIN || userRole === UserRole.REG_OFFICER) && (
@@ -1205,9 +1172,10 @@ const App: React.FC = () => {
                 guards={guards}
                 companies={companies}
                 sites={sites}
-                onUpdateStaff={() => alert('Staff update not implemented in mock')}
+                onUpdateStaff={(id, updates) => setProfiles(prev => (updates as any).deleted ? prev.filter(p => p.id !== id) : prev.map(p => p.id === id ? { ...p, ...updates } : p))}
+                onGuardChanged={(id, updates) => setGuards(prev => updates === null ? prev.filter(g => g.id !== id) : prev.map(g => g.id === id ? { ...g, ...updates } : g))}
                 onAddStaff={handleAddStaff}
-                onViewGuardAudit={setSelectedGuardForAudit}
+                onViewGuardAudit={openGuard}
                 currentUser={user as Profile}
                 onOpenIntakeEditor={(guard) => { setSelectedGuardForIntake(guard); setActiveTab('profile-update'); }}
               />

@@ -48,12 +48,12 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
   const [securityLevel, setSecurityLevel] = useState<SecurityLevel | ''>('');
   const [securityTraining, setSecurityTraining] = useState<SecurityTraining[]>([]);
 
-  const title = isApplicantFlow ? "Complete Your Application" : "Personnel Intake";
+  const title = isApplicantFlow ? "Complete Your Application" : "Intake";
   const subtitle = isApplicantFlow 
     ? "Please provide the following details to proceed with your application." 
     : isRegOfficer 
       ? "Register new guards or verify interview list"
-      : "Onboard New Guards via Manual or Bulk Entry";
+      : "Add a guard one at a time, or import a list.";
 
   const canEdit = isApplicantFlow 
     ? (String((applicantData as any)?.status || '').toLowerCase() === 'draft' || !!applicantData?.dossier_data?.allow_edit)
@@ -80,8 +80,8 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
     render() {
       if (this.state.hasError) {
         return (
-          <div className="bg-white p-8 rounded-[2rem] border border-slate-200 text-center">
-            <p className="text-xs font-black text-slate-500 uppercase tracking-widest">Something went wrong. Please refresh and try again.</p>
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 text-center">
+            <p className="text-xs font-semibold text-slate-500">Something went wrong. Please refresh and try again.</p>
           </div>
         );
       }
@@ -90,28 +90,28 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 animate-in fade-in duration-500">
-      <div className="bg-white p-8 rounded-[3rem] border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-8">
+    <div className="max-w-5xl mx-auto space-y-5 animate-in fade-in duration-500">
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-5">
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-slate-900 uppercase tracking-tighter">{title}</h2>
-          <p className="text-slate-400 text-[10px] font-black uppercase tracking-[0.3em] mt-3">{subtitle}</p>
+          <h2 className="text-2xl md:text-2xl font-semibold text-slate-900">{title}</h2>
+          <p className="text-slate-500 text-xs font-semibold mt-3">{subtitle}</p>
         </div>
         {!isApplicantFlow && (
-          <div className="bg-slate-100 p-1.5 rounded-2xl flex border border-slate-200 shadow-inner w-full md:w-auto overflow-x-auto">
+          <div className="bg-slate-100 p-1.5 rounded-2xl flex border border-slate-200 w-full md:w-auto overflow-x-auto">
             {!isRegOfficer ? (
               <>
                 <button
                   onClick={() => setActiveTab('manual')}
-                  className={`flex-none px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                    activeTab === 'manual' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'
+                  className={`flex-none px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'manual' ? 'bg-white text-primary shadow-lg' : 'text-slate-500 hover:text-slate-600'
                   }`}
                 >
                   Manual Intake
                 </button>
                 <button
                   onClick={() => setActiveTab('bulk')}
-                  className={`flex-none px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                    activeTab === 'bulk' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'
+                  className={`flex-none px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'bulk' ? 'bg-white text-primary shadow-lg' : 'text-slate-500 hover:text-slate-600'
                   }`}
                 >
                   Bulk Import
@@ -121,16 +121,16 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
               <>
                 <button
                   onClick={() => setActiveTab('manual')}
-                  className={`flex-none px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                    activeTab === 'manual' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'
+                  className={`flex-none px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'manual' ? 'bg-white text-primary shadow-lg' : 'text-slate-500 hover:text-slate-600'
                   }`}
                 >
                   Manual Intake
                 </button>
                 <button
                   onClick={() => setActiveTab('interviews')}
-                  className={`flex-none px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                    activeTab === 'interviews' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'
+                  className={`flex-none px-5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    activeTab === 'interviews' ? 'bg-white text-primary shadow-lg' : 'text-slate-500 hover:text-slate-600'
                   }`}
                 >
                   Interviews
@@ -145,16 +145,16 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
         <div className="flex gap-4 mb-4">
           <button
             onClick={() => setInnerTab('manual')}
-            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
-              innerTab === 'manual' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'
+            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              innerTab === 'manual' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'
             }`}
           >
             Manual Form
           </button>
           <button
             onClick={() => setInnerTab('bulk')}
-            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
-              innerTab === 'bulk' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'
+            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              innerTab === 'bulk' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'
             }`}
           >
             Bulk Import
@@ -163,11 +163,11 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
       )}
 
       {correctionMode && (
-        <div className="bg-white p-6 rounded-[2rem] border border-amber-200 shadow-sm mb-4">
+        <div className="bg-white p-6 rounded-2xl border border-amber-200 shadow-sm mb-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-2 h-6 bg-amber-400 rounded-full" />
-              <p className="text-xs font-black text-amber-600 uppercase tracking-widest">Correction Mode</p>
+              <p className="text-xs font-semibold text-amber-600">Correction Mode</p>
             </div>
           </div>
           {!!latestPrivateNote && (
@@ -178,7 +178,7 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
 
       {activeTab === 'interviews' && isRegOfficer ? (
         <ErrorBoundary>
-          <div className="bg-white p-8 rounded-[3rem] border border-slate-200 overflow-hidden">
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 overflow-hidden">
              <VettingWorkflow 
                 guards={guards}
                 sites={sites}
@@ -196,8 +196,8 @@ const IntakeManager: React.FC<IntakeManagerProps> = ({
       ) : isApplicantFlow ? (
           <ErrorBoundary>
             {!canEdit && (
-              <div className="bg-white p-6 rounded-[2rem] border border-slate-200 text-center mb-6">
-                <p className="text-xs font-black text-slate-500 uppercase tracking-widest">View Only: Editing is locked. Please request approval to resubmit.</p>
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 text-center mb-6">
+                <p className="text-xs font-semibold text-slate-500">View Only: Editing is locked. Please request approval to resubmit.</p>
               </div>
             )}
             <GuardWizard onComplete={(guard) => handleIntakeComplete(guard, isApplicantFlow)} guards={guards} userRole={userRole} initialData={applicantData} isApplicantFlow={isApplicantFlow} isReadOnly={!canEdit} />

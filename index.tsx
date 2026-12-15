@@ -1,4 +1,7 @@
-// import './index.css'; // Temporarily disabled - using CDN for now
+import '@fontsource/barlow/400.css';
+import '@fontsource/barlow/500.css';
+import '@fontsource/barlow/600.css';
+import '@fontsource/barlow-semi-condensed/600.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

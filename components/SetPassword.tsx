@@ -41,41 +41,41 @@ const SetPassword: React.FC = () => {
 
   return (
     <div className="mx-auto w-full max-w-md px-4 py-10">
-      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
         <div className="p-6">
-          <h2 className="text-xl font-semibold text-center text-gray-900">Welcome to Anasel Security</h2>
-          <p className="mt-2 text-sm text-center text-gray-600">Create your new password to complete your registration.</p>
+          <h2 className="text-xl font-semibold text-center text-slate-900">Welcome to Anasel Security</h2>
+          <p className="mt-2 text-sm text-center text-slate-600">Create your new password to complete your registration.</p>
           <form onSubmit={handleUpdatePassword} className="mt-6 space-y-5">
             <div>
-              <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">Your Email</label>
+              <label className="text-sm font-semibold text-text-secondary block mb-1">Your Email</label>
               <input
                 type="email"
                 value={email || ''}
                 readOnly
                 disabled
-                className="block w-full rounded-md border border-gray-200 bg-gray-100 px-3 py-2 text-gray-700"
+                className="block w-full rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-slate-700"
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">Create Password</label>
+              <label className="text-sm font-semibold text-text-secondary block mb-1">Create Password</label>
               <input
                 type="password"
                 required
                 minLength={6}
                 placeholder="Create your new password"
-                className="block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider block mb-1">Confirm Password</label>
+              <label className="text-sm font-semibold text-text-secondary block mb-1">Confirm Password</label>
               <input
                 type="password"
                 required
                 minLength={6}
                 placeholder="Confirm your new password"
-                className="block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
               />

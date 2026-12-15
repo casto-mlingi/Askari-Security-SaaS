@@ -1,33 +1,149 @@
 @import "tailwindcss";
 
+/*
+ * AMINI design tokens.
+ * Change a colour here and every screen follows.
+ */
 @theme {
+  /* Brand blue: actions, links, selected state */
   --color-primary: #2171B5;
-  --color-primary-light: #4A8EC5;
+  --color-primary-light: #5B9BD1;
   --color-primary-dark: #17578A;
-  --color-secondary: #3b82f6;
-  --color-secondary-light: #60a5fa;
-  --color-secondary-dark: #2563eb;
-  --color-accent: #06b6d4;
-  --color-accent-light: #22d3ee;
-  --color-accent-dark: #0891b2;
-  --color-success: #10b981;
-  --color-warning: #f59e0b;
-  --color-error: #ef4444;
-  --color-dark: #17578A;
-  --color-dark-light: #2171B5;
+  --color-secondary: #2171B5;
+  --color-secondary-light: #5B9BD1;
+  --color-secondary-dark: #17578A;
+  /* Navy: navigation and dark panels */
+  --color-ink: #10263D;
+  --color-ink-soft: #1B3A59;
+  /* Hi-vis amber: "you are here" and attention. Use sparingly. */
+  --color-hivis: #F5B700;
+
+  --color-accent: #2171B5;
+  --color-accent-light: #5B9BD1;
+  --color-accent-dark: #17578A;
+  --color-success: #0E8A5F;
+  --color-warning: #B45309;
+  --color-error: #C8332B;
+  --color-dark: #10263D;
+  --color-dark-light: #1B3A59;
+
   --color-surface: #ffffff;
-  --color-surface-secondary: #f8fafc;
-  --color-background: #f1f5f9;
-  --color-background-secondary: #e2e8f0;
-  --color-border: #e2e8f0;
-  --color-border-light: #f1f5f9;
-  --color-text: #2171B5;
-  --color-text-secondary: #2171B5;
-  --color-text-muted: #2171B5;
+  --color-surface-secondary: #F5F8FB;
+  --color-background: #EDF2F7;
+  --color-background-secondary: #E1E9F1;
+  --color-border: #D6E0EA;
+  --color-border-light: #E6EDF4;
+  --color-text: #13283C;
+  --color-text-secondary: #40566C;
+  --color-text-muted: #586D82;
 
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.5rem;
+  /* Neutral scale, tinted towards the navy */
+  --color-slate-50: #F5F8FB;
+  --color-slate-100: #EAF0F6;
+  --color-slate-200: #D6E0EA;
+  --color-slate-300: #BCCAD8;
+  --color-slate-400: #8599AD;
+  --color-slate-500: #586D82;
+  --color-slate-600: #40566C;
+  --color-slate-700: #2E4459;
+  --color-slate-800: #1B3A59;
+  --color-slate-900: #13283C;
+  --color-slate-950: #0B1B2B;
 
-  --font-sans: Outfit, sans-serif;
+  /* Older screens use Tailwind's own blue: keep it on brand */
+  --color-blue-500: #3B86C6;
+  --color-blue-600: #2171B5;
+  --color-blue-700: #17578A;
+
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+
+  --shadow-sm: 0 1px 2px rgb(16 38 61 / 0.05);
+  --shadow-md: 0 2px 6px rgb(16 38 61 / 0.07);
+  --shadow-lg: 0 4px 12px rgb(16 38 61 / 0.08);
+  --shadow-xl: 0 6px 18px rgb(16 38 61 / 0.1);
+  --shadow-2xl: 0 18px 48px rgb(16 38 61 / 0.2);
+
+  --font-sans: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Barlow Semi Condensed", "Barlow", "Segoe UI", sans-serif;
 }
+
+@layer base {
+  *, ::before, ::after { border-color: var(--color-slate-200); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--color-text);
+    background: var(--color-background);
+    -webkit-tap-highlight-color: transparent;
+  }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 600; line-height: 1.2; }
+  button:not(:disabled), [role="button"], select, summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  ::placeholder { color: var(--color-slate-400); opacity: 1; }
+  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  /* iOS zooms the page when a focused field is under 16px */
+  @media (max-width: 767px) { input, select, textarea { font-size: 16px !important; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer components {
+  .panel { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-2xl); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+    min-height: 2.5rem; padding: 0 0.875rem; border-radius: var(--radius-lg); border: 1px solid transparent;
+    font-size: 0.9375rem; font-weight: 600; white-space: nowrap; transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .btn:disabled { opacity: .5; }
+  .btn-primary { background: var(--color-primary); color: #fff; }
+  .btn-primary:not(:disabled):hover { background: var(--color-primary-dark); }
+  .btn-secondary { background: #fff; color: var(--color-slate-700); border-color: var(--color-slate-300); }
+  .btn-secondary:not(:disabled):hover { background: var(--color-slate-50); border-color: var(--color-slate-400); }
+  .btn-danger { background: var(--color-error); color: #fff; }
+  .btn-danger:not(:disabled):hover { background: #A52620; }
+  .btn-ghost { color: var(--color-primary-dark); }
+  .btn-ghost:not(:disabled):hover { background: var(--color-slate-100); }
+  .btn-icon { width: 2.5rem; padding: 0; }
+  .btn-sm { min-height: 2.125rem; padding: 0 0.625rem; font-size: 0.875rem; }
+
+  .field {
+    width: 100%; min-height: 2.5rem; padding: 0 0.75rem; background: #fff; color: var(--color-text);
+    border: 1px solid var(--color-slate-300); border-radius: var(--radius-lg); font-size: 0.9375rem;
+  }
+  select.field {
+    appearance: none; padding-right: 2.25rem; text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23586D82' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 0.625rem center;
+  }
+  .field:hover { border-color: var(--color-slate-400); }
+  .field:focus { outline: 2px solid var(--color-primary); outline-offset: -1px; border-color: var(--color-primary); }
+  textarea.field { padding: 0.625rem 0.75rem; }
+  .field-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 600; color: var(--color-slate-700); }
+
+  /* Touch targets on phones and tablets */
+  @media (pointer: coarse) { .btn, .field { min-height: 2.75rem; } .btn-icon { width: 2.75rem; } }
+
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .custom-scrollbar { scrollbar-width: thin; scrollbar-color: var(--color-slate-300) transparent; }
+
+  .pop-in { animation: pop-in .14s ease-out; }
+  .sheet-in { animation: sheet-in .2s ease-out; }
+}
+
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } }
+
+/* Muted text on navy panels needs a lighter grey. Unlayered, so it wins over utilities. */
+:is(.bg-ink, .bg-slate-900, .bg-slate-950) :is(.text-slate-400, .text-slate-500, .text-slate-600):not(.bg-slate-100, .bg-slate-50, .bg-white, .bg-slate-100 *, .bg-slate-50 *, .bg-white *) { color: var(--color-slate-300); }

@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import { Site, Guard, AttendanceLog } from '../types';
+import { cx, PageHeader } from './ui';
+import { FilterBar, FilteredList, useDataFilter } from './ui/filters';
 
 interface TacticalMonitorProps {
   sites: Site[];
@@ -27,88 +29,54 @@ const TacticalMonitor: React.FC<TacticalMonitorProps> = ({ sites, guards, attend
     });
   }, [sites, guards, attendanceLogs]);
 
+  const f = useDataFilter<(typeof siteStats)[number]>(siteStats, {
+    id: 'monitor',
+    search: s => s.name,
+    facets: [{
+      key: 'state', label: 'State', order: ['breach', 'missing', 'ok', 'empty'],
+      get: s => [...(s.breachCount ? ['breach'] : []), ...(s.missingCount ? ['missing'] : []), ...(!s.activeCount ? ['empty'] : []), ...(s.activeCount && !s.breachCount && !s.missingCount ? ['ok'] : [])],
+      format: v => ({ breach: 'Outside zone', missing: 'Not checked in', ok: 'All present', empty: 'No guards' } as Record<string, string>)[v],
+    }],
+    sorts: [
+      { key: 'attention', label: 'Needs attention', get: s => s.breachCount * 100 + s.missingCount, desc: true },
+      { key: 'name', label: 'Name', get: s => s.name },
+      { key: 'guards', label: 'Guards deployed', get: s => s.activeCount, desc: true },
+    ],
+    pageSize: 12,
+  });
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 animate-in fade-in duration-700">
-      {siteStats.map(site => (
-        <div key={site.id} className="bg-white rounded-[3.5rem] border border-slate-200 p-8 shadow-sm relative overflow-hidden group min-h-[400px]">
-          {/* Radar Grid Background */}
-          <div className="absolute inset-0 opacity-20 pointer-events-none">
-            <div className="absolute inset-0" style={{ backgroundImage: 'radial-gradient(circle, #0ea5e9 1px, transparent 1px)', backgroundSize: '30px 30px' }} />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] border border-primary/20 rounded-full animate-ping" style={{ animationDuration: '6s' }} />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[400px] border border-primary/10 rounded-full" />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-1 bg-primary/20 animate-radar-sweep origin-left" style={{ transformOrigin: 'center' }} />
-          </div>
-
-          <div className="relative z-10 flex flex-col h-full">
-            <div className="flex justify-between items-start mb-8">
-              <div>
-                <p className="text-[9px] font-black text-primary uppercase tracking-[0.4em] mb-2">Sector Monitoring</p>
-                <h3 className="text-xl md:text-2xl font-black text-slate-900 uppercase tracking-tighter leading-none">{site.name}</h3>
-                <p className="text-[10px] font-mono font-bold text-slate-400 mt-2 uppercase tracking-widest">{site.geofence_radius_meters}M GEOFENCE ACTIVE</p>
-              </div>
-              <div className="flex gap-2">
-                <div className="w-3 h-3 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_10px_#10b981]" />
-                <div className="w-3 h-3 bg-primary/30 rounded-full" />
-              </div>
-            </div>
-
-            <div className="flex-grow flex items-center justify-center relative my-10">
-              {/* Geofence Perimeter */}
-              <div className="w-64 h-64 border-4 border-slate-100 rounded-full flex items-center justify-center relative shadow-[inset_0_0_50px_rgba(14,165,233,0.05)]">
-                <div className="w-full h-full border border-slate-100 rounded-full scale-[0.7]" />
-                <div className="w-full h-full border border-slate-100 rounded-full scale-[0.4]" />
-                
-                {/* Simulated Blips */}
+    <div className="space-y-5">
+      <PageHeader title="Tactical monitor" description="Who has checked in at each site. Positions on the circle show in or out of the zone, not exact locations." />
+      <FilterBar f={f} showSort placeholder="Search site" />
+      <FilteredList f={f} noun="sites" emptyTitle="No sites to monitor" emptyHint="Sites appear here once they are added.">
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+          {f.rows.map(site => (
+            <article key={site.id} className="panel p-4 sm:p-5 flex items-center gap-5">
+              <svg viewBox="-60 -60 120 120" className="w-32 h-32 shrink-0" role="img" aria-label={`${site.presentCount} in the zone, ${site.breachCount} outside, ${site.missingCount} not checked in`}>
+                <circle r="42" className="fill-blue-50 stroke-primary" strokeWidth="1.5" />
+                <circle r="22" className="fill-none stroke-blue-200" />
+                <path d="M-42 0H42M0-42V42" className="stroke-blue-200" />
+                <circle r="3" className="fill-ink" />
                 {Array.from({ length: site.activeCount }).map((_, i) => {
-                  const isPresent = i < site.presentCount;
-                  const isBreach = !isPresent && i < (site.presentCount + site.breachCount);
-                  const angle = (i * 137.5) % 360;
-                  const radius = isPresent ? (30 + (i * 5)) : 90; // Blips inside vs outside
-                  
-                  return (
-                    <div 
-                      key={i}
-                      className={`absolute w-3 h-3 rounded-full shadow-lg transition-all duration-1000 ${
-                        isPresent ? 'bg-emerald-500 shadow-emerald-500/30' : 
-                        isBreach ? 'bg-red-500 shadow-red-500/30 animate-bounce' : 
-                        'bg-slate-300'
-                      }`}
-                      style={{ 
-                        transform: `rotate(${angle}deg) translate(${radius}px) rotate(-${angle}deg)`
-                      }}
-                    />
-                  );
+                  const present = i < site.presentCount, breach = !present && i < site.presentCount + site.breachCount;
+                  const a = (i * 137.5 * Math.PI) / 180, r = present ? 12 + (i * 5) % 24 : 52;
+                  return <circle key={i} cx={Math.cos(a) * r} cy={Math.sin(a) * r} r="4.5" strokeWidth="1.5" className={present ? 'fill-emerald-600 stroke-white' : breach ? 'fill-red-600 stroke-white' : 'fill-white stroke-slate-500'} />;
                 })}
-                
-                <div className="w-4 h-4 bg-primary rounded-full shadow-[0_0_20px_rgba(14,165,233,0.5)]" />
+              </svg>
+              <div className="min-w-0 grow">
+                <h2 className="text-lg truncate">{site.name}</h2>
+                <p className="text-sm text-slate-600">{site.geofence_radius_meters} m zone</p>
+                <dl className="mt-2.5 text-[15px] space-y-1">
+                  {[['Deployed', site.activeCount, 'bg-ink'], ['Present', site.presentCount, 'bg-emerald-600'], ['Outside zone', site.breachCount, 'bg-red-600'], ['Not checked in', site.missingCount, 'bg-white border border-slate-500']].map(([l, v, c]) => (
+                    <div key={l as string} className="flex items-center gap-2"><span className={cx('w-2.5 h-2.5 rounded-full shrink-0', c as string)} /><dt className="grow text-slate-600">{l}</dt><dd className="font-semibold tabular-nums">{v}</dd></div>
+                  ))}
+                </dl>
               </div>
-            </div>
-
-            <div className="grid grid-cols-4 gap-4 mt-auto">
-              {[
-                { label: 'Deployed', value: site.activeCount, color: 'text-slate-900' },
-                { label: 'Present', value: site.presentCount, color: 'text-emerald-600' },
-                { label: 'Breached', value: site.breachCount, color: 'text-red-600' },
-                { label: 'Missing', value: site.missingCount, color: 'text-slate-400' },
-              ].map(stat => (
-                <div key={stat.label} className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-center">
-                  <p className={`text-2xl font-black font-hud ${stat.color}`}>{stat.value}</p>
-                  <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mt-1">{stat.label}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+            </article>
+          ))}
         </div>
-      ))}
-      <style>{`
-        @keyframes radar-sweep {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-        }
-        .animate-radar-sweep {
-            animation: radar-sweep 4s linear infinite;
-        }
-      `}</style>
+      </FilteredList>
     </div>
   );
 };

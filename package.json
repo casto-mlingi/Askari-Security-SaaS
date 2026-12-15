@@ -11,6 +11,8 @@
     "devtools": "react-devtools"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@google/genai": "^1.39.0",
     "@headlessui/react": "^2.2.9",
     "@supabase/supabase-js": "^2.100.1",

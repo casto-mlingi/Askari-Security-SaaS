@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import ForensicDisclosure from './ForensicDisclosure';
 
+import VettingList from './VettingList';
+import { EmptyState, formatDate, PageHeader, Tabs } from './ui';
+
 interface VettingWorkflowProps {
   guards: Guard[];
   sites: Site[];
@@ -50,8 +53,6 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   const [selectedGuard, setSelectedGuard] = useState<Guard | null>(null);
   const [detailGuard, setDetailGuard] = useState<Guard | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [sortKey, setSortKey] = useState<'name' | 'age' | 'education' | 'score'>('score');
   const [viewingForensic, setViewingForensic] = useState(false);
 
   // Locking State
@@ -112,34 +113,6 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   const supervisors = useMemo(() => profiles.filter(p => p.role === UserRole.SUPERVISOR), [profiles]);
   const selectedSiteObj = useMemo(() => sites.find(s => s.id === deploymentSite) || null, [sites, deploymentSite]);
   const siteSupervisorProfile = useMemo(() => profiles.find(p => p.id === selectedSiteObj?.supervisor_id), [profiles, selectedSiteObj?.supervisor_id]);
-  const sortedPoolApplicants = useMemo(() => {
-    const arr = [...poolApplicants];
-    const getAge = (d?: string) => {
-      if (!d) return 0;
-      const dt = new Date(d);
-      if (Number.isNaN(dt.getTime())) return 0;
-      return new Date().getFullYear() - dt.getFullYear();
-    };
-    const getEdu = (g: Guard) => (g.education_history[0]?.level || '').toString().toLowerCase();
-    const getReadiness = (g: Guard) => Number(g.performance_score ?? g.profile_score ?? 0);
-    arr.sort((a, b) => {
-      if (sortKey === 'name') {
-        return (a.full_name || '').toLowerCase().localeCompare((b.full_name || '').toLowerCase());
-      }
-      if (sortKey === 'score') {
-        return getReadiness(b) - getReadiness(a);
-      }
-      if (sortKey === 'age') {
-        return getAge(a.dob) - getAge(b.dob);
-      }
-      if (sortKey === 'education') {
-        return getEdu(a).localeCompare(getEdu(b));
-      }
-      return 0;
-    });
-    return arr;
-  }, [poolApplicants, sortKey]);
-
   const hiredGuards = useMemo(() => {
     const all = guards.filter(g => !!g.company_id && String((g as any)?.status || '').toLowerCase() === 'active');
     if (isCompanyHR) {
@@ -431,370 +404,64 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   };
 
 
+  const siteName = (g: Guard) => sites.find(x => x.id === g.current_site_id)?.name || 'Unassigned';
+  const companyName = (g: Guard) => companies.find(c => c.id === g.company_id)?.name || 'No company';
+  const supervisorName = (g: Guard) => profiles.find(p => p.id === g.assigned_supervisor_id)?.full_name || 'None';
+  const review = (g: Guard, mode: 'view' | 'hire') => { setSelectedGuard(g); setDecisionMode(mode); };
+  const verifyDocs = async (g: Guard) => {
+    const r = await api.patch(`/guards/${g.id}`, { system_verification_status: 'verified' });
+    (window as any).showNotification?.(r.error ? 'error' : 'success', r.error ? `Documents not verified: ${r.error}` : 'Documents verified.');
+  };
+  const list = { siteName, companyName, supervisorName };
+
   return (
     <>
-      <div className="max-w-7xl mx-auto space-y-10 pb-24 animate-in fade-in duration-500">
-        <div className="bg-white p-8 md:p-12 rounded-[3.5rem] border border-slate-200 shadow-sm flex flex-col gap-6">
-          <div>
-            <h2 className="text-3xl font-black text-slate-900 uppercase tracking-tighter leading-none">Vetting Workflow</h2>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em] mt-4">Marketplace • Submitted • Interviews • Active • Blacklist</p>
-          </div>
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div className="bg-slate-100 p-1.5 rounded-2xl flex flex-nowrap overflow-x-auto border border-slate-200 shadow-inner w-full md:w-auto">
-              <button onClick={() => setActiveTab('marketplace')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'marketplace' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                Marketplace ({poolApplicants.length})
-              </button>
-              {isPrivileged && (
-                <button onClick={() => setActiveTab('submitted')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'submitted' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                  Submitted ({submittedApplicants.length})
-                </button>
-              )}
-              <button onClick={() => setActiveTab('interviews')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'interviews' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                Interviews ({interviewApplicants.length})
-              </button>
-              <button onClick={() => setActiveTab('hired')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'hired' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                Hired (Active) ({hiredGuards.length})
-              </button>
-              {isPrivileged && (
-                <button onClick={() => setActiveTab('resubmits')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'resubmits' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                  Resubmit Requests
-                </button>
-              )}
-              {isPrivileged && (
-                <button onClick={() => setActiveTab('blacklisted')} className={`flex-none whitespace-nowrap px-8 py-3.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'blacklisted' ? 'bg-white text-primary shadow-lg' : 'text-slate-400 hover:text-slate-600'}`}>
-                  Blacklist ({blacklistedGuards.length})
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <div className="flex w-full md:w-auto bg-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
-                <button onClick={() => setViewMode('grid')} className={`flex-1 px-4 py-3 text-[10px] font-black uppercase tracking-widest ${viewMode === 'grid' ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-slate-600'}`}>
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="8" height="8" /><rect x="13" y="3" width="8" height="8" /><rect x="3" y="13" width="8" height="8" /><rect x="13" y="13" width="8" height="8" /></svg>
-                </button>
-                <button onClick={() => setViewMode('list')} className={`flex-1 px-4 py-3 text-[10px] font-black uppercase tracking-widest ${viewMode === 'list' ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-slate-600'}`}>
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="4" y1="6" x2="20" y2="6" strokeWidth="2" /><line x1="4" y1="12" x2="20" y2="12" strokeWidth="2" /><line x1="4" y1="18" x2="20" y2="18" strokeWidth="2" /></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div className="space-y-5">
+        <PageHeader title="Vetting" description="Move applicants from the marketplace through interview to their first site." />
+        <Tabs label="Vetting stage" value={activeTab} onChange={setActiveTab} items={[
+          { id: 'marketplace', label: 'Marketplace', count: poolApplicants.length },
+          ...(isPrivileged ? [{ id: 'submitted' as const, label: 'Submitted', count: submittedApplicants.length }] : []),
+          { id: 'interviews', label: 'Interviews', count: interviewApplicants.length },
+          { id: 'hired', label: 'Hired', count: hiredGuards.length },
+          ...(isPrivileged ? [{ id: 'resubmits' as const, label: 'Edit requests', count: resubmitRequests.length }, { id: 'blacklisted' as const, label: 'Blacklist', count: blacklistedGuards.length }] : []),
+        ]} />
 
-        {activeTab === 'marketplace' && (
-          <>
-            {viewMode === 'grid' ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {sortedPoolApplicants.length > 0 ? sortedPoolApplicants.map(guard => (
-                  <div
-                    key={guard.id}
-                    onClick={() => setDetailGuard(guard)}
-                    className="group relative flex flex-col bg-white p-8 rounded-[3rem] border border-slate-200 shadow-sm hover:shadow-xl transition-all duration-500 cursor-pointer overflow-hidden"
-                  >
-                    {/* Background Decorative Gradient */}
-                    <div className="absolute -top-24 -right-24 w-48 h-48 bg-primary/20 blur-[80px] rounded-full group-hover:bg-primary/30 transition-colors" />
+        {activeTab === 'marketplace' && <VettingList key="marketplace" tab="marketplace" rows={poolApplicants} {...list} onOpen={setDetailGuard}
+          emptyTitle="No applicants in the marketplace" emptyHint="Applicants appear here once their application is approved."
+          actions={readOnly ? undefined : g => <>
+            {g.system_verification_status !== 'verified' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => verifyDocs(g)}>Verify</button>}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => review(g, 'view')}>Interview</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => review(g, 'hire')}>Hire</button>
+          </>} />}
 
-                    <div className="relative flex justify-between items-start mb-8">
-                      <div className="flex items-center gap-5">
-                        <div className="relative">
-                          <AvatarImage
-                            filename={guard.passport_photo_url}
-                            alt={guard.full_name}
-                            fallbackLetter={guard.full_name?.[0] || 'G'}
-                            className="w-16 h-16 rounded-3xl object-cover border-2 border-emerald-500/50 p-0.5 shadow-lg shadow-emerald-500/20"
-                          />
-                          <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-emerald-500 rounded-full border-2 border-slate-950 flex items-center justify-center">
-                            <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                          </div>
-                        </div>
-                        <div>
-                          <h4 className="font-black text-slate-900 uppercase tracking-tight text-xl leading-tight group-hover:text-primary transition-colors">
-                            {guard.full_name}
-                            {((guard.education_history || []).some(e => (e.level || '').toLowerCase().includes('military') || (e.level || '').toLowerCase().includes('police') || (e.level || '').toLowerCase().includes('jkt') || e.weapon_proficiency === 'pass')) && (
-                              <span className="ml-2 text-sm" aria-hidden="true" title="Tactical Training">⚔️</span>
-                            )}
-                          </h4>
-                          <div className="flex items-center gap-2 mt-2">
-                            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest text-emerald-400 bg-emerald-400/10 border border-emerald-400/20">
-                              <span className="w-1 h-1 bg-emerald-400 rounded-full" />
-                              System Verified
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+        {isPrivileged && activeTab === 'submitted' && <VettingList key="submitted" tab="submitted" rows={submittedApplicants} {...list} onOpen={setDetailGuard}
+          emptyTitle="No submitted applications"
+          actions={readOnly ? undefined : g => <>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => review(g, 'view')}>Review</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleRequestImprovement(g.id)}>Return</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => handleApproveApplicant(g.id)}>Approve</button>
+          </>} />}
 
-                      {/* Circular Readiness Indicator */}
-                      <div className="relative w-16 h-16 flex items-center justify-center shrink-0">
-                        <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 100 100">
-                          <circle className="text-white/5" strokeWidth="8" stroke="currentColor" fill="transparent" r="40" cx="50" cy="50" />
-                          <circle
-                            className="text-emerald-500 transition-all duration-1000 ease-out"
-                            strokeWidth="8"
-                            strokeDasharray={251.2}
-                            strokeDashoffset={251.2 - (251.2 * (guard.readiness_score || 0)) / 100}
-                            strokeLinecap="round"
-                            stroke="currentColor"
-                            fill="transparent"
-                            r="40"
-                            cx="50"
-                            cy="50"
-                          />
-                        </svg>
-                        <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-                          <span className="text-lg font-black text-slate-900 font-hud">{guard.readiness_score || 0}</span>
-                          <span className="text-[6px] font-black text-slate-400 uppercase tracking-tighter">Readiness</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Stats Grid */}
-                    <div className="grid grid-cols-3 gap-3 mb-8">
-                      <div className="bg-slate-50 p-4 rounded-3xl border border-slate-100 flex flex-col items-center">
-                        <span className="text-[7px] font-black text-slate-400 uppercase tracking-widest mb-1">Age</span>
-                        <span className="text-xs font-black text-slate-700">{safeAge(guard.dob).replace(' Years', '')}</span>
-                      </div>
-                      <div className="bg-slate-50 p-4 rounded-3xl border border-slate-100 flex flex-col items-center">
-                        <span className="text-[7px] font-black text-slate-400 uppercase tracking-widest mb-1">Edu</span>
-                        <span className="text-[10px] font-black text-slate-700 truncate w-full text-center">{guard.education_history[0]?.level?.slice(0, 7) || 'None'}</span>
-                      </div>
-                      <div className="bg-slate-50 p-4 rounded-3xl border border-slate-100 flex flex-col items-center">
-                        <span className="text-[7px] font-black text-slate-400 uppercase tracking-widest mb-1">Status</span>
-                        <span className="text-[8px] font-black text-emerald-600 uppercase">Available</span>
-                      </div>
-                    </div>
-
-                    {/* Certifications row */}
-                    <div className="flex flex-wrap gap-2 mb-8">
-                      {[
-                        { label: 'NIDA', ok: !!guard.nida_front_url },
-                        { label: 'Police', ok: !!guard.police_clearance_url },
-                        { label: 'Medical', ok: !!((guard as any)?.medical_report_url || (guard as any)?.dossier_data?.medical_report_url) },
-                        { label: 'CV', ok: !!guard.cv_url }
-                      ].filter(d => d.ok).map((d, idx) => (
-                        <span key={idx} className="px-2 py-1 bg-slate-50 text-[7px] font-black text-slate-500 uppercase tracking-widest rounded-lg border border-slate-100">
-                          {d.label} ✓
-                        </span>
-                      ))}
-                      <span className="px-2 py-1 bg-slate-50 text-[7px] font-black text-slate-500 uppercase tracking-widest rounded-lg border border-slate-100">
-                        {guard.guarantors.length} Guarantors
-                      </span>
-                    </div>
-
-                    {!readOnly && (
-                      <div className="flex flex-col gap-3 mt-auto">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('hire'); }}
-                          className="group/btn relative w-full overflow-hidden py-4 rounded-2xl font-black text-[10px] uppercase tracking-[0.2em] text-white transition-all shadow-xl shadow-emerald-500/10 active:scale-95"
-                        >
-                          <div className="absolute inset-0 bg-gradient-to-r from-emerald-600 to-teal-500 group-hover/btn:from-emerald-500 group-hover/btn:to-teal-400" />
-                          <span className="relative flex items-center justify-center gap-2">
-                            Hire & Deploy Professional
-                            <svg className="w-3 h-3 group-hover/btn:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 7l5 5m0 0l-5 5m5-5H6" strokeWidth="3" /></svg>
-                          </span>
-                        </button>
-
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('view'); }}
-                          className="group/btn relative w-full py-4 bg-slate-50 border border-slate-200 text-slate-900 font-black text-[10px] uppercase tracking-[0.2em] rounded-2xl hover:bg-slate-100 transition-all active:scale-95"
-                        >
-                          {isPrivileged ? 'Review & Interview' : 'Lock Account'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )) : (
-                  <div className="col-span-full py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                    <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No applicants in the pool</p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {sortedPoolApplicants.length > 0 ? sortedPoolApplicants.map(guard => (
-                  <div
-                    key={guard.id}
-                    onClick={() => setDetailGuard(guard)}
-                    className="group w-full text-left bg-white p-6 rounded-[2.5rem] border border-slate-200 shadow-sm hover:shadow-xl transition-all duration-300 flex items-center justify-between gap-6 cursor-pointer overflow-hidden relative"
-                  >
-                    <div className="absolute inset-y-0 left-0 w-1 bg-emerald-500/50 group-hover:w-2 transition-all" />
-                    <div className="flex items-center gap-4">
-                      <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} fallbackLetter={guard.full_name?.[0] || 'G'} className="w-12 h-12 rounded-full object-cover border border-slate-200" />
-                      <div>
-                        <h4 className="font-black text-slate-900 uppercase tracking-tight leading-none group-hover:text-primary transition-colors">
-                          {guard.full_name}
-                          {((guard.education_history || []).some(e => (e.level || '').toLowerCase().includes('military') || (e.level || '').toLowerCase().includes('police') || (e.level || '').toLowerCase().includes('jkt') || e.weapon_proficiency === 'pass')) && (
-                            <span className="ml-2" aria-hidden="true">🔫</span>
-                          )}
-                        </h4>
-                        <div className="flex flex-wrap gap-2 text-xs text-slate-600 items-center">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest text-white border" style={{ backgroundColor: '#2171B5', borderColor: '#2171B5' }}>
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 6L9 17l-5-5" strokeWidth="3" /></svg>
-                            Verified by System HR
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest bg-primary/5 text-primary border border-primary/10">
-                            Readiness {(typeof guard.readiness_score === 'number' ? guard.readiness_score : 0)}%
-                          </span>
-                          <span>Age: {safeAge(guard.dob)}</span>
-                          <span>Edu: {guard.education_history[0]?.level?.replace('_', ' ') || 'None'}</span>
-                          {guard.security_level && (
-                            <span
-                              className={`px-2 rounded text-[10px] font-black uppercase tracking-widest ${(guard.security_level || '').toLowerCase() === 'armed'
-                                ? 'text-red-600 bg-red-50'
-                                : (guard.security_level || '').toLowerCase() === 'elite'
-                                  ? 'text-purple-600 bg-purple-50'
-                                  : (guard.security_level || '').toLowerCase() === 'supervisor'
-                                    ? 'text-blue-600 bg-blue-50'
-                                    : 'text-slate-700 bg-slate-50'
-                                }`}
-                            >
-                              {(guard.security_level || '').toString().toUpperCase()}
-                            </span>
-                          )}
-                          <span className="text-emerald-600 bg-emerald-50 px-2 rounded">Available</span>
-                          <span className="text-slate-400 bg-slate-50 px-2 rounded border border-slate-100">
-                            Docs {[
-                              guard.application_letter_url,
-                              guard.nida_front_url,
-                              guard.birth_cert_url,
-                              guard.residence_letter_url
-                            ].filter(Boolean).length}/{4}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="shrink-0">
-                      <div className="relative mr-3 hidden md:block">
-                        <div className="group/tt inline-flex items-center justify-center w-8 h-8 rounded-xl bg-slate-50 text-slate-500 border border-slate-200">
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 16h-1v-4h-1m1-4h.01M12 20a8 8 0 100-16 8 8 0 000 16z" strokeWidth="2" /></svg>
-                        </div>
-                        <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-4 text-xs hidden group-hover/tt:block z-20">
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Documents</p>
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between"><span>NIDA</span><span className={(guard.nida_front_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.nida_front_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Police Clearance</span><span className={(guard.police_clearance_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.police_clearance_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Application Letter</span><span className={(guard.application_letter_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.application_letter_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Birth Certificate</span><span className={(guard.birth_cert_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.birth_cert_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Residence Letter</span><span className={(guard.residence_letter_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.residence_letter_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Medical Report</span><span className={(guard.medical_report_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.medical_report_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Passport Photo</span><span className={(guard.passport_photo_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.passport_photo_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>CV</span><span className={(guard.cv_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.cv_url ? '✓' : '—'}</span></div>
-                            <div className="flex items-center justify-between"><span>Previous Employer Letter</span><span className={(guard.previous_employer_letter_url ? 'text-emerald-600' : 'text-slate-400')}>{guard.previous_employer_letter_url ? '✓' : '—'}</span></div>
-                          </div>
-                        </div>
-                      </div>
-                      {!readOnly && (
-                        <>
-                          <div
-                            onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('view'); }}
-                            className="px-6 py-3 bg-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-primary transition-all shadow-lg active:scale-95"
-                          >
-                            Start Interview
-                          </div>
-                          <button
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              try {
-                                const r = await api.patch(`/guards/${guard.id}`, { system_verification_status: 'verified' });
-                                if (r?.data) {
-                                  (window as any).showNotification?.('success', 'Documents verified.');
-                                } else {
-                                  (window as any).showNotification?.('warning', 'Offline: verification saved locally.');
-                                }
-                              } catch {
-                                (window as any).showNotification?.('error', 'Failed to verify.');
-                              }
-                            }}
-                            className="mt-3 px-6 py-3 bg-white border border-slate-200 text-slate-600 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-50 transition-all active:scale-95"
-                          >
-                            Verify Docs
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )) : (
-                  <div className="py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                    <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No applicants in the pool</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-
-        {isPrivileged && activeTab === 'submitted' && (
-          <div className="space-y-4">
-            {submittedApplicants.length ? submittedApplicants.map(guard => (
+        {activeTab === 'interviews' && <VettingList key="interviews" tab="interviews" rows={interviewApplicants} {...list} onOpen={setDetailGuard}
+          emptyTitle="No interviews in progress" emptyHint="Lock an applicant in the marketplace to start an interview."
+          renderCard={guard => (
               <div
-                key={guard.id}
+               
                 onClick={() => setDetailGuard(guard)}
-                className="w-full text-left bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-xl transition-all flex items-center justify-between gap-6 cursor-pointer"
+                className="cursor-pointer text-left bg-white p-6 rounded-lg border border-slate-300 shadow-sm flex flex-col md:flex-row gap-5 items-start w-full hover:shadow-xl transition-all focus:outline-none focus:ring-2 focus:ring-primary/50"
               >
-                <div className="flex items-center gap-4">
-                  <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} fallbackLetter={guard.full_name?.[0] || 'G'} className="w-12 h-12 rounded-full object-cover border border-slate-200" />
-                  <div>
-                    <h4 className="font-black text-slate-900 uppercase tracking-tight leading-none">{guard.full_name}</h4>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Submitted Application</p>
-                  </div>
-                </div>
-                {!readOnly && (
-                  <div className="flex gap-2">
-                    <button onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('view'); }} className="px-4 py-2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-slate-800 transition-colors">Review</button>
-                    <button onClick={(e) => { e.stopPropagation(); handleApproveApplicant(guard.id); }} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-colors">Approve</button>
-                    <button onClick={(e) => { e.stopPropagation(); handleRequestImprovement(guard.id); }} className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-colors">Return</button>
-                  </div>
-                )}
-              </div>
-            )) : (
-              <div className="py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No submitted applications</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {isPrivileged && activeTab === 'blacklisted' && (
-          <div className="space-y-4">
-            {blacklistedGuards.length ? blacklistedGuards.map(guard => (
-              <div key={guard.id} className="w-full text-left bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-6">
-                <div>
-                  <h4 className="font-black text-slate-900 uppercase tracking-tight leading-none">{guard.full_name}</h4>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Blacklisted</p>
-                </div>
-                {!readOnly && (
-                  <div className="flex gap-2">
-                    <button onClick={() => { setSelectedGuard(guard); setDecisionMode('view'); }} className="px-4 py-2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded-xl">Review</button>
-                    <button onClick={() => onFinalize(guard.id, 'fail', undefined, 'Reinstated by Super Admin')} className="px-4 py-2 bg-emerald-600 text-white text-[10px] font-black uppercase tracking-widest rounded-xl">Reinstate</button>
-                  </div>
-                )}
-              </div>
-            )) : (
-              <div className="py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No blacklisted applicants</p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'interviews' && (
-          <div className="space-y-6">
-            {console.log("Guards passing filter:", interviewApplicants.length, interviewApplicants)}
-            {interviewApplicants.map(guard => (
-              <div
-                key={guard.id}
-                onClick={() => setDetailGuard(guard)}
-                className="cursor-pointer text-left bg-white p-8 rounded-[3.5rem] border border-slate-200 shadow-sm flex flex-col md:flex-row gap-8 items-start w-full hover:shadow-xl transition-all focus:outline-none focus:ring-2 focus:ring-primary/50"
-              >
-                <span className="w-16 h-16 rounded-3xl border border-slate-100 overflow-hidden shrink-0 shadow-lg">
+                <span className="w-16 h-16 rounded-2xl border border-slate-100 overflow-hidden shrink-0 shadow-lg">
                   {guard.passport_photo_url
                     ? <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} className="w-16 h-16 object-cover" fallbackLetter={guard.full_name?.[0] || 'G'} />
-                    : <div className="w-16 h-16 bg-slate-50 text-slate-400 rounded-3xl flex items-center justify-center font-black text-2xl">{guard.full_name?.[0] || 'G'}</div>}
+                    : <div className="w-16 h-16 bg-slate-50 text-slate-500 rounded-2xl flex items-center justify-center font-semibold text-2xl">{guard.full_name?.[0] || 'G'}</div>}
                 </span>
                 <div className="flex-grow">
                   <div className="flex items-center gap-4 mb-2">
-                    <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">{guard.full_name}</h3>
-                    <span className="bg-emerald-600 text-white text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-md shadow-lg shadow-emerald-500/20">Interview Ready</span>
+                    <h3 className="text-2xl font-semibold text-slate-900">{guard.full_name}</h3>
+                    <span className="bg-emerald-600 text-white text-xs font-semibold px-2 py-1 rounded-md shadow-lg shadow-emerald-500/20">Interview Ready</span>
                   </div>
-                  <p className="text-sm font-medium text-slate-500 italic">"{guard.dossier_data?.interviewer_notes || 'No notes added.'}"</p>
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-400">
+                  <p className="text-sm font-medium text-slate-500">"{guard.dossier_data?.interviewer_notes || 'No notes added.'}"</p>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-500">
                     <div>Company: <strong className="text-slate-900">{companies.find(c => c.id === guard.company_id)?.name || '—'}</strong></div>
                     <div>Site: <strong className="text-slate-900">{sites.find(s => s.id === guard.current_site_id)?.name || '—'}</strong></div>
                     <div>Supervisor: <strong className="text-slate-900">{profiles.find(p => p.id === guard.assigned_supervisor_id)?.full_name || '—'}</strong></div>
@@ -802,10 +469,10 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
 
                   <div className="mt-4 flex flex-wrap gap-4">
                     {analyzingId === guard.id ? (
-                      <span className="px-6 py-3 bg-slate-50 text-slate-400 font-black text-[10px] uppercase tracking-widest rounded-xl animate-pulse">Running Analysis...</span>
+                      <span className="px-6 py-3 bg-slate-50 text-slate-500 font-semibold text-xs rounded-xl animate-pulse">Running Analysis...</span>
                     ) : (
                       !readOnly && (
-                        <button onClick={(e) => { e.stopPropagation(); handleRunAI(guard); }} className="px-6 py-3 bg-white border border-slate-200 text-slate-600 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-50 transition-all flex items-center gap-2">
+                        <button onClick={(e) => { e.stopPropagation(); handleRunAI(guard); }} className="px-6 py-2.5 bg-white border border-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-50 transition-all flex items-center gap-2">
                           <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z" strokeWidth="2.5" /></svg>
                           Run AI Analysis
                         </button>
@@ -814,12 +481,12 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                     {aiAnalysis && analyzingId !== guard.id && selectedGuard?.id === guard.id && (
                       <div className="w-full bg-slate-50 p-4 rounded-xl border border-slate-100 mt-2">
                         <div className="flex justify-between items-center mb-2">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Reliability Score</span>
-                          <span className={`text-xl font-black font-hud ${aiAnalysis.score > 70 ? 'text-emerald-500' : 'text-amber-500'}`}>{aiAnalysis.score}/100</span>
+                          <span className="text-xs font-semibold text-slate-500">Reliability Score</span>
+                          <span className={`text-xl font-semibold tabular-nums ${aiAnalysis.score > 70 ? 'text-emerald-500' : 'text-amber-500'}`}>{aiAnalysis.score}/100</span>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed mb-2">{aiAnalysis.reasoning}</p>
                         <div className="flex gap-2">
-                          {aiAnalysis.flags.map((flag, i) => <span key={i} className="px-2 py-1 bg-red-50 text-red-600 text-[8px] font-black uppercase rounded border border-red-100">{flag}</span>)}
+                          {aiAnalysis.flags.map((flag, i) => <span key={i} className="px-2 py-1 bg-red-50 text-red-600 text-xs font-semibold rounded border border-red-100">{flag}</span>)}
                         </div>
                       </div>
                     )}
@@ -828,154 +495,72 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                 <div className="shrink-0 flex flex-col gap-3 w-full md:w-auto">
                   <button
                     onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('hire'); }}
-                    className="px-8 py-4 bg-emerald-600 text-white font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-lg hover:bg-emerald-500 active:scale-95"
+                    className="px-5 py-2.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg transition-all hover:bg-emerald-500"
                   >
                     Hire & Deploy
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); setSelectedGuard(guard); setDecisionMode('reject'); }}
-                    className="px-8 py-4 bg-white border border-slate-200 text-slate-400 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-red-50 hover:text-red-500 hover:border-red-100 transition-all"
+                    className="px-5 py-2.5 bg-white border border-slate-200 text-slate-500 font-semibold text-sm rounded-lg hover:bg-red-50 hover:text-red-500 hover:border-red-100 transition-all"
                   >
                     Reject
                   </button>
                 </div>
               </div>
-            ))}
-            {interviewApplicants.length === 0 && (
-              <div className="py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No active interviews</p>
-              </div>
-            )}
-          </div>
-        )}
+          )} />}
 
-        {activeTab === 'hired' && (
-          <>
-            {viewMode === 'grid' ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {hiredGuards.length > 0 ? hiredGuards.map(guard => (
-                  <div
-                    key={guard.id}
-                    onClick={() => { setDetailGuard(guard); setViewingForensic(true); }}
-                    className="cursor-pointer text-left bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm hover:shadow-xl transition-all group"
-                  >
-                    <div className="flex items-center gap-4 mb-4">
-                      <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} fallbackLetter={guard.full_name?.[0] || 'G'} className="w-14 h-14 rounded-full object-cover border border-slate-200" />
-                      <div>
-                        <h4 className="font-black text-slate-900 uppercase tracking-tight text-lg leading-none">{guard.full_name}</h4>
-                        <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Active • {companies.find(c => c.id === guard.company_id)?.name || 'Assigned'}</p>
-                      </div>
-                    </div>
-                    <div className="space-y-2 text-xs text-slate-600">
-                      <div className="flex justify-between"><span>Company</span><span className="font-bold">{companies.find(c => c.id === guard.company_id)?.name || String(guard.company_id || '')}</span></div>
-                      <div className="flex justify-between"><span>Site</span><span className="font-bold">{sites.find(s => s.id === guard.current_site_id)?.name || '—'}</span></div>
-                      <div className="flex justify-between"><span>Supervisor</span><span className="font-bold">{profiles.find(p => p.id === guard.assigned_supervisor_id)?.full_name || '—'}</span></div>
-                    </div>
-                  </div>
-                )) : (
-                  <div className="col-span-full py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                    <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No active hires</p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {hiredGuards.length > 0 ? hiredGuards.map(guard => (
-                  <div
-                    key={guard.id}
-                    onClick={() => { setDetailGuard(guard); setViewingForensic(true); }}
-                    className="cursor-pointer w-full text-left bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-xl transition-all flex items-center justify-between gap-6"
-                  >
-                    <div className="flex items-center gap-4">
-                      <AvatarImage filename={guard.passport_photo_url} alt={guard.full_name} fallbackLetter={guard.full_name?.[0] || 'G'} className="w-12 h-12 rounded-full object-cover border border-slate-200" />
-                      <div>
-                        <h4 className="font-black text-slate-900 uppercase tracking-tight leading-none">{guard.full_name}</h4>
-                        <div className="flex gap-2 text-[10px] font-black uppercase tracking-widest">
-                          <span className="text-emerald-600">Active</span>
-                          <span className="text-slate-500">•</span>
-                          <span className="text-slate-700">{companies.find(c => c.id === guard.company_id)?.name || String(guard.company_id || '')}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-xs text-slate-700">
-                      <div className="flex gap-4">
-                        <span>Site: <strong>{sites.find(s => s.id === guard.current_site_id)?.name || '—'}</strong></span>
-                        <span>Supervisor: <strong>{profiles.find(p => p.id === guard.assigned_supervisor_id)?.full_name || '—'}</strong></span>
-                      </div>
-                    </div>
-                  </div>
-                )) : (
-                  <div className="col-span-full py-20 text-center border-4 border-dashed border-slate-100 rounded-[3rem]">
-                    <p className="text-slate-400 font-black uppercase tracking-[0.2em] text-xs">No active hires</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
+        {activeTab === 'hired' && <VettingList key="hired" tab="hired" rows={hiredGuards} {...list} onOpen={g => { setDetailGuard(g); setViewingForensic(true); }} emptyTitle="No active hires" emptyHint="Guards appear here after you hire them." />}
+
+        {isPrivileged && activeTab === 'blacklisted' && <VettingList key="blacklisted" tab="blacklisted" rows={blacklistedGuards} {...list} onOpen={g => review(g, 'view')} emptyTitle="No blacklisted guards"
+          actions={readOnly ? undefined : g => <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => review(g, 'view')}>Review</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFinalize(g.id, 'fail', undefined, 'Reinstated by Super Admin')}>Reinstate</button>
+          </>} />}
+
         {isPrivileged && activeTab === 'resubmits' && (
-          <div className="space-y-6">
-            <div className="p-6 bg-white rounded-[2.5rem] border border-slate-200">
-              <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Applicants who requested to edit CV</p>
-            </div>
-            <div className="space-y-4">
-              {resubmitRequests.map(r => {
-                const g = guards.find(x => x.id === r.guard_id);
-                return (
-                  <div key={r.id} className="bg-white p-6 rounded-2xl border border-slate-200 flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-black uppercase tracking-tight text-slate-900">{g?.full_name || r.guard_id}</p>
-                      <p className="text-xs text-slate-500">Reason: {r.reason}</p>
-                      <p className="text-[10px] font-mono text-slate-400">Submitted: {new Date(r.created_at).toLocaleString()}</p>
-                    </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => onResubmitDecision?.(r.id, r.guard_id, 'approved')} className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-[10px] font-black uppercase tracking-widest">Approve</button>
-                      <button onClick={() => onResubmitDecision?.(r.id, r.guard_id, 'rejected')} className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-[10px] font-black uppercase tracking-widest">Reject</button>
-                    </div>
-                  </div>
-                );
-              })}
-              {resubmitRequests.length === 0 && (
-                <div className="p-8 bg-slate-50 border border-slate-100 rounded-[2rem] text-center">
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">No resubmit requests</p>
-                </div>
-              )}
-            </div>
+          <div className="panel">
+            {resubmitRequests.length ? <ul className="divide-y divide-slate-200">
+              {resubmitRequests.map(r => <li key={r.id} className="px-4 sm:px-5 py-3 flex flex-wrap items-center gap-3">
+                <div className="grow min-w-52"><p className="font-semibold">{guards.find(x => x.id === r.guard_id)?.full_name || 'Unknown guard'}</p><p className="text-[15px] text-slate-600">{r.reason}</p><p className="text-sm text-slate-500">Sent {formatDate(r.created_at)}</p></div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onResubmitDecision?.(r.id, r.guard_id, 'rejected')}>Reject</button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onResubmitDecision?.(r.id, r.guard_id, 'approved')}>Approve</button>
+              </li>)}
+            </ul> : <EmptyState title="No edit requests" hint="Applicants who ask to change a submitted application are listed here." />}
           </div>
         )}
 
         {/* Applicant Details Modal */}
         {detailGuard && (
-          <div className="fixed inset-0 z-[1190] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 md:p-6 animate-in fade-in zoom-in duration-300">
-            <div className="bg-slate-50 w-full max-w-5xl rounded-[2rem] shadow-2xl flex flex-col max-h-[95vh] overflow-hidden border border-white/20">
+          <div className="fixed inset-0 z-[1190] bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4 md:p-6 animate-in fade-in zoom-in duration-300">
+            <div className="bg-slate-50 w-full max-w-5xl rounded-2xl shadow-2xl flex flex-col max-h-[95vh] overflow-hidden border border-white/20">
               {/* Premium Header: Ultra-clean for maximum visibility */}
-              <div className="relative p-6 md:p-10 bg-slate-900 text-white border-b border-white/5">
+              <div className="relative p-6 md:p-6 bg-slate-900 text-white border-b border-white/5">
                 <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                   <div className="flex items-center gap-6">
                     <div className="relative shrink-0">
-                      <div className="w-20 h-20 md:w-24 md:h-24 rounded-3xl bg-white/10 border border-white/20 flex items-center justify-center overflow-hidden shadow-xl">
+                      <div className="w-20 h-20 md:w-24 md:h-24 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center overflow-hidden shadow-xl">
                         {detailGuard.passport_photo_url ? (
-                          <AvatarImage src={detailGuard.passport_photo_url} alt={detailGuard.full_name} className="w-full h-full object-cover" />
+                          <AvatarImage filename={detailGuard.passport_photo_url} alt={detailGuard.full_name} className="w-full h-full object-cover" />
                         ) : (
                           <User className="w-12 h-12 text-white/20" />
                         )}
                       </div>
-                      <div className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-emerald-500 border-4 border-slate-900 flex items-center justify-center shadow-lg">
+                      <div className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-emerald-500 border border-slate-900 flex items-center justify-center shadow-lg">
                         <Shield className="w-4 h-4 text-white" />
                       </div>
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-3xl md:text-4xl font-black uppercase tracking-tight leading-none text-white">
+                      <h3 className="text-2xl md:text-2xl font-semibold tracking-tight leading-none text-white">
                         {detailGuard.full_name}
                       </h3>
                       <div className="flex flex-wrap items-center gap-4 mt-4">
                         <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 border border-white/10">
                           <Fingerprint className="w-3 h-3 text-blue-400" />
-                          <span className="text-[11px] font-black uppercase tracking-widest text-white/90">
+                          <span className="text-xs font-semibold text-white/90">
                             NIDA: {detailGuard.nida_number}
                           </span>
                         </div>
-                        <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-widest border shadow-lg ${detailGuard.status === 'active' ? 'bg-emerald-600 border-emerald-500 text-white' :
+                        <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border shadow-lg ${detailGuard.status === 'active' ? 'bg-emerald-600 border-emerald-500 text-white' :
                           detailGuard.status === 'interviewing' ? 'bg-blue-600 border-blue-500 text-white' :
                             'bg-slate-700 border-slate-600 text-white'
                           }`}>
@@ -987,56 +572,56 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                   </div>
                   <button
                     onClick={() => setDetailGuard(null)}
-                    className="absolute md:relative top-0 right-0 md:top-auto md:right-auto w-10 h-10 flex items-center justify-center bg-white/20 hover:bg-white/30 border border-white/20 rounded-xl text-white transition-all hover:rotate-90 shadow-lg"
+                    className="absolute md:relative top-0 right-0 md:top-auto md:right-auto w-10 h-10 flex items-center justify-center bg-white/20 hover:bg-white/30 border border-white/20 rounded-lg text-white transition-all hover:rotate-90"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-8 space-y-8">
+              <div className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-6 space-y-5">
                 {/* Core Information Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   {/* Identity Card */}
-                  <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100 flex flex-col">
+                  <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100 flex flex-col">
                     <div className="flex items-center gap-2 mb-6">
                       <div className="p-2 bg-blue-50 rounded-xl text-blue-600">
                         <Fingerprint className="w-4 h-4" />
                       </div>
-                      <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Identity Info</h4>
+                      <h4 className="text-xs font-semibold text-slate-500">Identity Info</h4>
                     </div>
                     <div className="space-y-4 flex-1">
                       <div className="space-y-1">
-                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Date of Birth</p>
-                        <p className="text-sm font-bold text-slate-900">{detailGuard.dob || '—'} ({safeAge(detailGuard.dob)} yrs)</p>
+                        <p className="text-xs font-medium text-slate-500">Date of Birth</p>
+                        <p className="text-sm font-medium text-slate-900">{detailGuard.dob || '—'} ({safeAge(detailGuard.dob)} yrs)</p>
                       </div>
                       <div className="space-y-1">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Gender</p>
-                        <p className="text-sm font-bold text-slate-900 uppercase">{detailGuard.gender || '—'}</p>
+                        <p className="text-xs font-medium text-slate-500">Gender</p>
+                        <p className="text-sm font-medium text-slate-900">{detailGuard.gender || '—'}</p>
                       </div>
                       <div className="space-y-1 pt-2 border-t border-slate-50">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Contact Number</p>
+                        <p className="text-xs font-medium text-slate-500">Contact Number</p>
                         <div className="flex items-center gap-2 text-slate-900">
-                          <Phone className="w-3 h-3 text-slate-400" />
-                          <span className="text-sm font-bold">{detailGuard.phone || '—'}</span>
+                          <Phone className="w-3 h-3 text-slate-500" />
+                          <span className="text-sm font-medium">{detailGuard.phone || '—'}</span>
                         </div>
                       </div>
                     </div>
                   </div>
 
                   {/* Status & Scores Card */}
-                  <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100 flex flex-col">
+                  <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100 flex flex-col">
                     <div className="flex items-center gap-2 mb-6">
                       <div className="p-2 bg-emerald-50 rounded-xl text-emerald-600">
                         <Activity className="w-4 h-4" />
                       </div>
-                      <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Ecosystem Metrics</h4>
+                      <h4 className="text-xs font-semibold text-slate-500">Performance</h4>
                     </div>
                     <div className="space-y-4 flex-1">
                       <div>
                         <div className="flex justify-between items-end mb-2">
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Performance Score</p>
-                          <p className="text-lg font-black text-slate-900 leading-none">{detailGuard.profile_score}%</p>
+                          <p className="text-xs font-medium text-slate-500">Score</p>
+                          <p className="text-lg font-semibold text-slate-900 leading-none">{detailGuard.profile_score}%</p>
                         </div>
                         <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                           <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${detailGuard.profile_score}%` }}></div>
@@ -1044,43 +629,43 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                       </div>
                       <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-50">
                         <div className="space-y-1">
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Armed Ready</p>
-                          <p className={`text-xs font-black uppercase tracking-tight ${detailGuard.is_armed ? 'text-blue-600' : 'text-slate-500'}`}>
+                          <p className="text-xs font-medium text-slate-500">Armed Ready</p>
+                          <p className={`text-xs font-semibold tracking-tight ${detailGuard.is_armed ? 'text-blue-600' : 'text-slate-500'}`}>
                             {detailGuard.is_armed ? 'Certified' : 'No'}
                           </p>
                         </div>
                         <div className="space-y-1">
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Experience</p>
-                          <p className="text-xs font-black text-slate-900 uppercase tracking-tight">{detailGuard.previous_experience ? 'Verified' : 'Novice'}</p>
+                          <p className="text-xs font-medium text-slate-500">Experience</p>
+                          <p className="text-xs font-semibold text-slate-900 tracking-tight">{detailGuard.previous_experience ? 'Verified' : 'Novice'}</p>
                         </div>
                       </div>
                     </div>
                   </div>
 
                   {/* Location Card */}
-                  <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100 flex flex-col">
+                  <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100 flex flex-col">
                     <div className="flex items-center gap-2 mb-6">
                       <div className="p-2 bg-orange-50 rounded-xl text-orange-600">
                         <MapPin className="w-4 h-4" />
                       </div>
-                      <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Residence & Kin</h4>
+                      <h4 className="text-xs font-semibold text-slate-500">Residence & Kin</h4>
                     </div>
                     <div className="space-y-4 flex-1">
                       <div className="space-y-1">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Address</p>
-                        <p className="text-xs font-bold text-slate-900 leading-relaxed">
+                        <p className="text-xs font-medium text-slate-500">Address</p>
+                        <p className="text-xs font-medium text-slate-900 leading-relaxed">
                           {(detailGuard as any)?.physical_address || (detailGuard as any)?.dossier_data?.physical_address || '—'}
                         </p>
                       </div>
                       <div className="space-y-2 pt-2 border-t border-slate-50">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Next of Kin: {detailGuard.next_of_kin_relationship}</p>
+                        <p className="text-xs font-medium text-slate-500">Next of Kin: {detailGuard.next_of_kin_relationship}</p>
                         <div className="p-3 bg-slate-50 rounded-2xl flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400">
+                          <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-500">
                             <Users className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <p className="text-xs font-black text-slate-900 uppercase tracking-tight truncate">{detailGuard.next_of_kin_name}</p>
-                            <p className="text-[10px] font-medium text-slate-500">{detailGuard.next_of_kin_phone}</p>
+                            <p className="text-xs font-semibold text-slate-900 tracking-tight truncate">{detailGuard.next_of_kin_name}</p>
+                            <p className="text-xs font-medium text-slate-500">{detailGuard.next_of_kin_phone}</p>
                           </div>
                         </div>
                       </div>
@@ -1090,12 +675,12 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
 
 
                 {/* Education History Card */}
-                <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100">
+                <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100">
                   <div className="flex items-center gap-2 mb-6">
                     <div className="p-2 bg-purple-50 rounded-xl text-purple-600">
                       <GraduationCap className="w-4 h-4" />
                     </div>
-                    <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Educational Background</h4>
+                    <h4 className="text-xs font-semibold text-slate-500">Educational Background</h4>
                   </div>
                   {((detailGuard as any)?.education || detailGuard.education_history || [])?.length ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1103,21 +688,21 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         <div key={idx} className="group p-4 bg-slate-50 rounded-2xl border border-transparent hover:border-purple-200 transition-all">
                           <div className="flex justify-between items-start gap-3">
                             <div className="min-w-0">
-                              <p className="text-xs font-black text-slate-900 uppercase tracking-tight truncate">{e.institution_name || '—'}</p>
-                              <p className="text-[10px] font-bold text-purple-600 uppercase tracking-widest mt-0.5">
+                              <p className="text-xs font-semibold text-slate-900 tracking-tight truncate">{e.institution_name || '—'}</p>
+                              <p className="text-xs font-medium text-purple-600 mt-0.5">
                                 {e.qualification || (e.level ? String(e.level).replace('_', ' ') : '—')}
                               </p>
                             </div>
                             {e.certificate_url && (
                               <button
                                 onClick={() => handleViewDocument(e.certificate_url, 'Education Certificate')}
-                                className="p-2 bg-white rounded-lg shadow-sm text-slate-400 hover:text-purple-600 transition-colors"
+                                className="p-2 bg-white rounded-lg shadow-sm text-slate-500 hover:text-purple-600 transition-colors"
                               >
                                 <FileCheck className="w-4 h-4" />
                               </button>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 mt-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                          <div className="flex items-center gap-2 mt-3 text-xs font-medium text-slate-500">
                             <Calendar className="w-3 h-3" />
                             <span>{e.start_date || '—'} – {e.end_date || e.year || '—'}</span>
                           </div>
@@ -1125,32 +710,32 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <div className="p-8 text-center bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200">
-                      <p className="text-xs text-slate-500 uppercase tracking-widest font-bold">No academic records documented.</p>
+                    <div className="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                      <p className="text-xs text-slate-500 font-medium">No academic records documented.</p>
                     </div>
                   )}
                 </div>
 
                 {/* Professional Work History Card */}
-                <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100">
+                <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100">
                   <div className="flex items-center gap-2 mb-6">
                     <div className="p-2 bg-blue-50 rounded-xl text-blue-600">
                       <Briefcase className="w-4 h-4" />
                     </div>
-                    <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Professional Work History</h4>
+                    <h4 className="text-xs font-semibold text-slate-500">Professional Work History</h4>
                   </div>
                   {detailGuard.work_history?.length ? (
                     <div className="space-y-4">
                       {detailGuard.work_history.map((wh, idx) => (
                         <div key={wh.id || idx} className="p-5 bg-slate-50 rounded-2xl border border-transparent hover:border-blue-200 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4">
                           <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-400">
+                            <div className="w-10 h-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-500">
                               <Briefcase className="w-5 h-5 opacity-40" />
                             </div>
                             <div className="min-w-0">
-                              <p className="text-xs font-black text-slate-900 uppercase tracking-tight truncate">{wh.company_name || '—'}</p>
-                              <p className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mt-0.5">{wh.role || '—'}</p>
-                              <div className="flex items-center gap-2 mt-1 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                              <p className="text-xs font-semibold text-slate-900 tracking-tight truncate">{wh.company_name || '—'}</p>
+                              <p className="text-xs font-medium text-blue-600 mt-0.5">{wh.role || '—'}</p>
+                              <div className="flex items-center gap-2 mt-1 text-xs font-medium text-slate-500">
                                 <Calendar className="w-3 h-3" />
                                 <span>{wh.start_date || '—'} – {wh.end_date || 'Present'}</span>
                               </div>
@@ -1159,7 +744,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                           {wh.recommendation_letter_url && (
                             <button
                               onClick={() => handleViewDocument(wh.recommendation_letter_url, `Recommendation Letter - ${wh.company_name}`)}
-                              className="flex items-center gap-2 px-4 py-2 bg-white rounded-xl shadow-sm text-[10px] font-black uppercase text-slate-600 hover:text-blue-600 transition-all border border-slate-100"
+                              className="flex items-center gap-2 px-4 py-2 bg-white rounded-xl shadow-sm text-xs font-semibold text-slate-600 hover:text-blue-600 transition-all border border-slate-100"
                             >
                               <FileCheck className="w-4 h-4" />
                               View Letter
@@ -1169,35 +754,35 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <div className="p-8 text-center bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200">
-                      <p className="text-xs text-slate-500 uppercase tracking-widest font-bold">No professional history documented.</p>
+                    <div className="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                      <p className="text-xs text-slate-500 font-medium">No professional history documented.</p>
                     </div>
                   )}
                 </div>
 
                 {/* Detailed Document & Guarantor Grid */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                   {/* Guarantors */}
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 px-3 py-2 bg-slate-800 rounded-xl mb-6">
                       <div className="p-2 bg-white/10 rounded-lg text-white">
                         <Shield className="w-4 h-4" />
                       </div>
-                      <h4 className="text-[10px] font-black text-white uppercase tracking-[0.2em]">Trusted Guarantors</h4>
+                      <h4 className="text-xs font-semibold text-white">Trusted Guarantors</h4>
                     </div>
                     {detailGuard.guarantors?.length ? (
                       <div className="space-y-3">
                         {detailGuard.guarantors.map((g, idx) => (
-                          <div key={idx} className="bg-white rounded-3xl p-5 border border-slate-100 shadow-sm hover:shadow-md transition-all">
+                          <div key={idx} className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm hover:shadow-md transition-all">
                             <div className="flex items-start justify-between gap-4">
                               <div className="flex gap-4">
-                                <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-400 border border-slate-100">
+                                <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-500 border border-slate-100">
                                   <User className="w-6 h-6" />
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="text-sm font-black text-slate-900 uppercase tracking-tight">{g.name}</p>
-                                  <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest">{g.relationship} • {g.phone}</p>
-                                  <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-500 font-medium">
+                                  <p className="text-sm font-semibold text-slate-900 tracking-tight">{g.name}</p>
+                                  <p className="text-xs font-medium text-indigo-600">{g.relationship} • {g.phone}</p>
+                                  <div className="flex items-center gap-2 mt-1 text-xs text-slate-500 font-medium">
                                     <span>{g.occupation || 'Self Employed'}</span>
                                     <span>•</span>
                                     <span className="truncate">{(g as any).address || (g as any).residence_address || '—'}</span>
@@ -1212,15 +797,15 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                                   <button
                                     key={li}
                                     onClick={() => handleViewDocument(url, `${lbl}: ${g.name}`)}
-                                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-100 transition-all group"
+                                    className="flex flex-col items-center justify-center p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-100 transition-all group"
                                   >
                                     <FileText className="w-4 h-4 text-indigo-400 group-hover:text-indigo-600" />
-                                    <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest mt-1">{lbl}</span>
+                                    <span className="text-xs font-semibold text-slate-500 mt-1">{lbl}</span>
                                   </button>
                                 ) : (
                                   <div key={li} className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-50 opacity-40 grayscale border border-slate-100">
                                     <FileText className="w-4 h-4" />
-                                    <span className="text-[8px] font-bold uppercase tracking-widest mt-1 text-slate-500">N/A</span>
+                                    <span className="text-xs font-medium mt-1 text-slate-500">N/A</span>
                                   </div>
                                 );
                               })}
@@ -1229,8 +814,8 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         ))}
                       </div>
                     ) : (
-                      <div className="p-8 text-center bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200">
-                        <p className="text-xs text-slate-500 uppercase tracking-widest font-bold">No guarantors verified.</p>
+                      <div className="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                        <p className="text-xs text-slate-500 font-medium">No guarantors verified.</p>
                       </div>
                     )}
                   </div>
@@ -1241,9 +826,9 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                       <div className="p-2 bg-white/10 rounded-lg text-white">
                         <FileCheck className="w-4 h-4" />
                       </div>
-                      <h4 className="text-[10px] font-black text-white uppercase tracking-[0.2em]">Compliance Dossier</h4>
+                      <h4 className="text-xs font-semibold text-white">Compliance Dossier</h4>
                     </div>
-                    <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+                    <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                       {[
                         { l: 'Application Letter', u: detailGuard.application_letter_url },
                         { l: 'NIDA Certification', u: detailGuard.nida_front_url },
@@ -1252,25 +837,25 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         { l: 'Draft Contract', u: detailGuard.employment_contract_url },
                         { l: 'Bank Details', u: (detailGuard as any).bank_account_form_url },
                       ].map((doc, di) => (
-                        <div key={di} className="px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-50 last:border-b-0 hover:bg-slate-50/50 transition-colors">
+                        <div key={di} className="px-6 py-2.5 flex items-center justify-between gap-4 border-b border-slate-50 last:border-b-0 hover:bg-slate-50/50 transition-colors">
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className={`p-2 rounded-lg ${doc.u ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-slate-300'}`}>
+                            <div className={`p-2 rounded-lg ${doc.u ? 'bg-blue-50 text-blue-600' : 'bg-slate-50 text-slate-400'}`}>
                               <FileText className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
-                              <p className="text-xs font-black text-slate-800 uppercase tracking-tight">{doc.l}</p>
-                              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{doc.u ? 'Ready for Audit' : 'Pending Upload'}</p>
+                              <p className="text-xs font-semibold text-slate-800 tracking-tight">{doc.l}</p>
+                              <p className="text-xs font-medium text-slate-500">{doc.u ? 'Ready for Audit' : 'Pending Upload'}</p>
                             </div>
                           </div>
                           {doc.u ? (
                             <button
                               onClick={() => handleViewDocument(doc.u!, doc.l)}
-                              className="p-2 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
+                              className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-all"
                             >
                               <ExternalLink className="w-5 h-5" />
                             </button>
                           ) : (
-                            <div className="p-2 text-slate-300">
+                            <div className="p-2 text-slate-400">
                               <AlertCircle className="w-5 h-5" />
                             </div>
                           )}
@@ -1281,19 +866,19 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                 </div>
               </div>
 
-              <div className="p-6 md:p-8 bg-slate-100/50 backdrop-blur-sm border-t border-slate-200 flex flex-col md:flex-row gap-4">
+              <div className="p-6 md:p-6 bg-slate-100/50 backdrop-blur-sm border-t border-slate-200 flex flex-col md:flex-row gap-4">
                 <button
                   onClick={() => { setSelectedGuard(detailGuard); setDecisionMode('view'); setDetailGuard(null); }}
-                  className="flex-1 py-4 bg-slate-900 text-white font-black text-xs uppercase tracking-[0.2em] rounded-2xl hover:bg-primary transition-all shadow-xl hover:shadow-primary/20 active:scale-95 flex items-center justify-center gap-3 group"
+                  className="flex-1 py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark transition-all hover:shadow-primary/20 flex items-center justify-center gap-3 group"
                 >
                   <ClipboardCheck className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                  Initialize Full Audit
+                  Open full record
                 </button>
                 <button
                   onClick={() => setDetailGuard(null)}
-                  className="px-8 py-4 bg-white border border-slate-200 text-slate-600 font-black text-xs uppercase tracking-widest rounded-2xl hover:bg-slate-50 transition-all active:scale-95"
+                  className="px-5 py-2.5 bg-white border border-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-50 transition-all"
                 >
-                  Exit View
+                  Close
                 </button>
               </div>
             </div>
@@ -1304,31 +889,31 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
         {/* Decision Modal */}
         {
           selectedGuard && (
-            <div className="fixed inset-0 z-[1200] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
-              <div className="bg-white w-full max-w-2xl rounded-[3rem] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
-                <div className="p-8 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+            <div className="fixed inset-0 z-[1200] bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-6 animate-in fade-in duration-300">
+              <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+                <div className="p-6 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
                   <div>
-                    <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">
+                    <h3 className="text-2xl font-semibold text-slate-900">
                       {decisionMode === 'hire' ? 'Deployment Contract' : decisionMode === 'reject' ? 'Rejection Process' : 'Applicant Review'}
                     </h3>
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">
+                    <p className="text-xs font-semibold text-slate-500 mt-1">
                       Target: {selectedGuard.full_name}
                     </p>
                   </div>
-                  <button onClick={() => { setSelectedGuard(null); resetForm(); }} className="w-10 h-10 flex items-center justify-center bg-white border border-slate-200 rounded-full text-slate-400 hover:text-red-500 hover:border-red-100 transition-colors">✕</button>
+                  <button onClick={() => { setSelectedGuard(null); resetForm(); }} className="w-10 h-10 flex items-center justify-center bg-white border border-slate-200 rounded-full text-slate-500 hover:text-red-500 hover:border-red-100 transition-colors">✕</button>
                 </div>
 
-                <div className="p-8 overflow-y-auto custom-scrollbar space-y-8">
+                <div className="p-6 overflow-y-auto custom-scrollbar space-y-5">
                   {decisionMode === 'view' && (
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                       {isPrivileged && (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                           <div className="space-y-2">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Select Company</label>
+                            <label className="text-sm font-semibold text-slate-700">Select Company</label>
                             <select
                               value={selectedCompanyId}
                               onChange={e => setSelectedCompanyId(e.target.value)}
-                              className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-xs outline-none focus:border-primary"
+                              className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-xs outline-none focus:border-primary"
                             >
                               <option value="">-- Choose Company --</option>
                               {companies.map(c => (
@@ -1337,50 +922,50 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                             </select>
                           </div>
                           <div className="space-y-2">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Interview Date</label>
+                            <label className="text-sm font-semibold text-slate-700">Interview Date</label>
                             <input
                               type="datetime-local"
                               value={interviewDate}
                               onChange={e => setInterviewDate(e.target.value)}
-                              className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                              className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary"
                             />
                           </div>
                         </div>
                       )}
                       <div className="bg-blue-50 p-6 rounded-2xl border border-blue-100">
-                        <p className="text-sm font-bold text-blue-800 mb-2">Locking Policy</p>
+                        <p className="text-sm font-medium text-blue-800 mb-2">Locking Policy</p>
                         <p className="text-xs text-blue-600 leading-relaxed">
                           By locking this applicant, you reserve them for your company's exclusive interview process.
                           They will be removed from the public marketplace.
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Internal Note (Optional)</label>
+                        <label className="text-sm font-semibold text-slate-700">Internal Note (Optional)</label>
                         <textarea
                           value={lockNote}
                           onChange={e => setLockNote(e.target.value)}
-                          className="w-full h-32 p-4 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-primary text-sm font-medium"
+                          className="w-full h-32 p-4 bg-white border border-slate-300 rounded-lg outline-none focus:border-primary text-sm font-medium"
                           placeholder="E.g. Candidate fits the profile for the Downtown Bank site..."
                         />
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Interview Date</label>
+                          <label className="text-sm font-semibold text-slate-700">Interview Date</label>
                           <input
                             type="datetime-local"
                             value={interviewDate}
                             onChange={e => setInterviewDate(e.target.value)}
-                            className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                            className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary"
                           />
                         </div>
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Interview Location</label>
+                          <label className="text-sm font-semibold text-slate-700">Interview Location</label>
                           <input
                             type="text"
                             value={interviewLocation}
                             onFocus={ensureDefaultLocation}
                             onChange={e => setInterviewLocation(e.target.value)}
-                            className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                            className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary"
                             placeholder={defaultCompanyAddress || 'Company Office'}
                           />
                         </div>
@@ -1389,7 +974,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                   )}
 
                   {decisionMode === 'hire' && (
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                       {hireSuccess ? (
                         <div className="space-y-4">
                           <div className="p-4 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-700 text-xs font-medium">
@@ -1400,8 +985,8 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         <>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Assign Site</label>
-                              <select value={deploymentSite} onChange={e => setDeploymentSite(e.target.value)} className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-xs outline-none focus:border-primary">
+                              <label className="text-sm font-semibold text-slate-700">Assign Site</label>
+                              <select value={deploymentSite} onChange={e => setDeploymentSite(e.target.value)} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-xs outline-none focus:border-primary">
                                 <option value="">-- Select Site --</option>
                                 {(
                                   (isPrivileged || !selectedGuard?.company_id)
@@ -1411,8 +996,8 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                               </select>
                             </div>
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Supervisor</label>
-                              <select value={deploymentSupervisor} onChange={e => setDeploymentSupervisor(e.target.value)} className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-xs outline-none focus:border-primary">
+                              <label className="text-sm font-semibold text-slate-700">Supervisor</label>
+                              <select value={deploymentSupervisor} onChange={e => setDeploymentSupervisor(e.target.value)} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-xs outline-none focus:border-primary">
                                 <option value="">-- Select Supervisor --</option>
                                 {(
                                   (isPrivileged || !selectedGuard?.company_id)
@@ -1426,36 +1011,36 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Monthly Salary (TZS)</label>
-                              <input type="number" value={salary} onChange={e => setSalary(Number(e.target.value))} className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary" />
+                              <label className="text-sm font-semibold text-slate-700">Monthly Salary (TZS)</label>
+                              <input type="number" value={salary} onChange={e => setSalary(Number(e.target.value))} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary" />
                             </div>
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Contract Start</label>
-                              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary" />
+                              <label className="text-sm font-semibold text-slate-700">Contract Start</label>
+                              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary" />
                             </div>
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Interview Date</label>
+                              <label className="text-sm font-semibold text-slate-700">Interview Date</label>
                               <input
                                 type="datetime-local"
                                 value={hireInterviewDate}
                                 onChange={e => setHireInterviewDate(e.target.value)}
-                                className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                                className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary"
                               />
                             </div>
                             <div className="space-y-2">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Interview Notes</label>
+                              <label className="text-sm font-semibold text-slate-700">Interview Notes</label>
                               <textarea
                                 value={hireInterviewNotes}
                                 onChange={e => setHireInterviewNotes(e.target.value)}
-                                className="w-full h-14 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm outline-none focus:border-primary"
+                                className="w-full h-11 px-4 bg-white border border-slate-300 rounded-lg font-medium text-sm outline-none focus:border-primary"
                                 placeholder="Summary of interview outcome and remarks"
                               />
                             </div>
                           </div>
                           <div className="space-y-2">
-                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Employment Contract</label>
+                            <label className="text-sm font-semibold text-slate-700">Employment Contract</label>
                             <FileUploader label="Upload Signed PDF" fileUrl={contractUrl} onUpload={setContractUrl} onRemove={() => setContractUrl('')} className="!h-24" />
                           </div>
                         </>
@@ -1464,17 +1049,17 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                   )}
 
                   {decisionMode === 'reject' && (
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                       <div className="p-4 bg-red-50 border border-red-100 rounded-xl text-red-700 text-xs font-medium">
                         Rejecting this applicant will release them back to the Marketplace for other companies.
                         Blacklisting will permanently ban them from the platform.
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">Reason for Rejection</label>
+                        <label className="text-sm font-semibold text-slate-700">Reason for Rejection</label>
                         <textarea
                           value={rejectionReason}
                           onChange={e => setRejectionReason(e.target.value)}
-                          className="w-full h-32 p-4 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-primary text-sm font-medium"
+                          className="w-full h-32 p-4 bg-white border border-slate-300 rounded-lg outline-none focus:border-primary text-sm font-medium"
                           placeholder="E.g. Failed physical fitness test, incomplete documentation..."
                         />
                       </div>
@@ -1482,9 +1067,9 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                   )}
                 </div>
 
-                <div className="p-8 bg-slate-50 border-t border-slate-100 flex gap-4">
+                <div className="p-6 bg-slate-50 border-t border-slate-100 flex gap-4">
                   {decisionMode === 'view' ? (
-                    <button onClick={handleLockSubmit} className="w-full py-4 bg-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-primary transition-all shadow-xl active:scale-95">
+                    <button onClick={handleLockSubmit} className="w-full py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark transition-all">
                       {isPrivileged ? 'Call for Interview' : 'Confirm Lock'}
                     </button>
                   ) : decisionMode === 'hire' ? (
@@ -1493,17 +1078,17 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                         <button
                           onClick={handleHireSubmit}
                           disabled={isProcessing}
-                          className="w-full py-4 text-white font-black text-[10px] uppercase tracking-widest rounded-xl transition-all shadow-xl active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
+                          className="w-full py-2.5 text-white font-semibold text-sm rounded-lg transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                           style={{ backgroundColor: '#2171B5' }}
                         >
                           {isProcessing ? 'Deploying…' : 'Hire & Deploy'}
                         </button>
                       ) : (
                         <div className="flex gap-3 w-full">
-                          <button onClick={handlePrintDeploymentLetter} className="flex-1 py-4 bg-slate-900 text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-primary transition-all shadow-xl active:scale-95">
+                          <button onClick={handlePrintDeploymentLetter} className="flex-1 py-2.5 bg-primary text-white font-semibold text-sm rounded-lg hover:bg-primary-dark transition-all">
                             Print Deployment Letter
                           </button>
-                          <button onClick={() => { setHireSuccess(false); setSelectedGuard(null); resetForm(); }} className="flex-1 py-4 bg-white border border-slate-200 text-slate-600 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-50 transition-all">
+                          <button onClick={() => { setHireSuccess(false); setSelectedGuard(null); resetForm(); }} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-50 transition-all">
                             Close
                           </button>
                         </div>
@@ -1511,10 +1096,10 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
                     </>
                   ) : (
                     <>
-                      <button onClick={() => handleRejectSubmit(false)} className="flex-1 py-4 bg-slate-200 text-slate-600 font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-slate-300 transition-all">
+                      <button onClick={() => handleRejectSubmit(false)} className="flex-1 py-2.5 bg-slate-200 text-slate-600 font-semibold text-sm rounded-lg hover:bg-slate-300 transition-all">
                         Release to Pool
                       </button>
-                      <button onClick={() => handleRejectSubmit(true)} className="flex-1 py-4 bg-red-600 text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:bg-red-700 transition-all shadow-xl">
+                      <button onClick={() => handleRejectSubmit(true)} className="flex-1 py-2.5 bg-red-600 text-white font-semibold text-sm rounded-lg hover:bg-red-700 transition-all">
                         Blacklist Permanently
                       </button>
                     </>

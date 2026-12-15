@@ -54,32 +54,22 @@ const Notification: React.FC<NotificationProps> = ({ type, message, duration = 5
   };
 
   const getStyles = () => {
-    const baseStyles = "flex items-center gap-3 p-4 rounded-2xl shadow-lg border backdrop-blur-xl animate-in slide-in-from-right-2";
-
-    switch (type) {
-      case 'success':
-        return `${baseStyles} bg-success/10 border-success/20 text-success`;
-      case 'error':
-        return `${baseStyles} bg-error/10 border-error/20 text-error`;
-      case 'warning':
-        return `${baseStyles} bg-warning/10 border-warning/20 text-warning`;
-      default:
-        return `${baseStyles} bg-secondary/10 border-secondary/20 text-secondary`;
-    }
+    const tone = { success: 'border-l-emerald-600', error: 'border-l-red-600', warning: 'border-l-amber-500' }[type as string] || 'border-l-primary';
+    return `pop-in flex items-start gap-3 p-3.5 rounded-lg bg-white text-slate-900 border border-slate-300 border-l-4 ${tone} shadow-2xl`;
   };
 
   return (
-    <div className={getStyles()}>
+    <div className={getStyles()} role={type === 'error' ? 'alert' : 'status'}>
       <div className="flex-shrink-0">
         {getIcon()}
       </div>
-      <p className="text-sm font-medium flex-1">{message}</p>
+      <p className="text-[15px] font-medium flex-1">{message}</p>
       <button
         onClick={() => {
           setIsVisible(false);
           onClose?.();
         }}
-        className="flex-shrink-0 p-1 hover:bg-white/10 rounded-lg transition-colors"
+        className="flex-shrink-0 p-1 hover:bg-slate-100 rounded-lg transition-colors"
         aria-label="Close notification"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -125,7 +115,7 @@ export const NotificationManager: React.FC<NotificationManagerProps> = ({ childr
   return (
     <>
       {children}
-      <div className="fixed top-4 right-4 z-[1000] space-y-3 max-w-sm">
+      <div className="fixed top-[4.5rem] inset-x-4 sm:left-auto sm:w-96 z-[1300] space-y-2">
         {notifications.map(notification => (
           <Notification
             key={notification.id}
