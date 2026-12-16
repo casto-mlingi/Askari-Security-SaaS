@@ -45,9 +45,10 @@ async function currentAccount(claims) {
     const g = await one('SELECT g.full_name, g.status, g.company_id, c.is_active AS company_active FROM guards g LEFT JOIN companies c ON c.id = g.company_id WHERE g.id = $1', [claims.sub]);
     if (g && g.status !== 'blacklisted') a = { full_name: g.full_name, company_id: g.company_id, role: g.status === 'active' && g.company_id ? 'guard' : 'applicant' };
   } else {
-    const p = await one(`SELECT COALESCE(p.full_name, u.full_name) AS full_name, COALESCE(u.role, p.role) AS role, COALESCE(p.company_id, u.company_id) AS company_id, COALESCE(p.is_active, true) AS is_active, c.is_active AS company_active
+    const p = await one(`SELECT COALESCE(p.full_name, u.full_name) AS full_name, COALESCE(u.role, p.role) AS role, p.client_id, (SELECT x.is_active FROM clients x WHERE x.id = p.client_id) AS client_active, COALESCE(p.company_id, u.company_id) AS company_id, COALESCE(p.is_active, true) AS is_active, c.is_active AS company_active
       FROM (SELECT $1::uuid AS id) x LEFT JOIN profiles p ON p.id = x.id LEFT JOIN users u ON u.id = x.id LEFT JOIN companies c ON c.id = COALESCE(p.company_id, u.company_id) WHERE p.id IS NOT NULL OR u.id IS NOT NULL`, [claims.sub]);
-    if (p && p.is_active !== false && p.company_active !== false) a = { full_name: p.full_name, role: staffRole(p.role), company_id: p.company_id };
+    if (p && p.is_active !== false && p.company_active !== false) a = { full_name: p.full_name, role: staffRole(p.role), company_id: p.company_id, client_id: p.client_id };
+    if (a?.role === 'client' && (!p.client_id || p.client_active === false)) a = null;
   }
   if (accounts.size > 5000) accounts.clear();
   accounts.set(claims.sub, { at: Date.now(), account: a });
@@ -65,6 +66,8 @@ export const requireAuth = (req, _res, next) => {
     if (claims.scope) fail(401, 'Please sign in.', 'unauthorized');
     const a = claims.sub === BOOTSTRAP_ID || isUuid(claims.sub) ? await currentAccount(claims) : null;
     if (!a) fail(401, 'This account can no longer sign in.', 'unauthorized');
+    // A client sees only what is made for clients, whatever else is added later.
+    if (a.role === 'client' && !/^\/api\/(auth|client|chat|upload|sync\/versions)(\/|\?|$)/.test(req.originalUrl)) fail(403, 'Your account cannot open this.', 'forbidden');
     req.user = { sub: claims.sub, id: isUuid(claims.sub) ? claims.sub : null, email: claims.email, ...a };
   })().then(() => next(), next);
 };

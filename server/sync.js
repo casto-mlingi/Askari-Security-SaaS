@@ -12,9 +12,11 @@ export const sync = Router();
 
 // ---- Telling other screens that something changed ----
 const FEEDS = [[/^\/guards/, ['guards', 'blacklist', 'records', 'alerts']], [/^\/sites/, ['sites', 'guards']], [/^\/profiles/, ['profiles', 'sites', 'guards']], [/^\/(companies|plans|finance)/, ['companies']], [/^\/disciplinary\/records|^\/ops\/incidents/, ['records', 'guards', 'alerts', 'blacklist']],
-  [/^\/disciplinary-codes/, ['codes']], [/^\/ops\/leave/, ['leave']], [/^\/ops\/attendance|^\/control\/mark/, ['attendance']], [/^\/announcements/, ['notices']], [/^\/resubmit/, ['edits', 'guards']], [/^\/inventory\/issue/, ['guards']], [/^\/ussd/, ['leave', 'attendance', 'records']], [/^\/payroll/, ['guards']], [/^\/public\/signup|^\/sync/, ['guards', 'profiles', 'sites', 'leave']]];
+  [/^\/disciplinary-codes/, ['codes']], [/^\/ops\/leave/, ['leave']], [/^\/ops\/attendance|^\/control\/mark/, ['attendance']], [/^\/control\/deploy/, ['guards']], [/^\/site-log/, ['log']], [/^\/client-reports/, ['reports', 'records', 'guards']], [/^\/announcements/, ['notices']], [/^\/resubmit/, ['edits', 'guards']], [/^\/inventory\/issue/, ['guards']], [/^\/ussd/, ['leave', 'attendance', 'records']], [/^\/payroll/, ['guards']], [/^\/public\/signup|^\/sync/, ['guards', 'profiles', 'sites', 'leave']]];
 const versions = new Map(), started = Date.now();
 const bump = (who, parts) => { const v = versions.get(who) || {}; for (const p of parts) v[p] = (v[p] || 0) + 1; versions.set(who, v); };
+/** For changes that do not come from a request, such as a patrol button or the clock. */
+export const pulse = (company_id, parts) => { bump('all', parts); if (company_id) bump(company_id, parts); };
 export const watchChanges = (req, res, next) => {
   const path = req.path;
   if (req.method !== 'GET') res.on('finish', () => {
@@ -34,7 +36,7 @@ sync.get('/sync/versions', route(req => {
 }));
 
 // ---- Data check ----
-const COMPANY_ROLES = "('company_admin','hr_officer','company_hr','procurement','supervisor','control_room','reg_officer','finance')";
+const COMPANY_ROLES = "('company_admin','hr_officer','company_hr','procurement','supervisor','control_room','reg_officer','finance','operations_manager','client')";
 /**
  * Each check finds records that disagree. $1 is the company, or null for all of them.
  * "fix" runs only when someone presses the button. Without one, a person has to decide.
@@ -101,7 +103,7 @@ const CHECKS = [
   { key: 'kit_left', group: 'To decide', title: 'Equipment still with people who have left', help: 'Ask for it back, then record the return.', page: 'procurement',
     find: `SELECT c.guard_id::text AS id, COALESCE(MAX(g.full_name), 'Deleted guard') AS name, SUM(c.quantity) || ' items' AS detail FROM inventory_custody c LEFT JOIN guards g ON g.id = c.guard_id WHERE (g.id IS NULL OR g.status <> 'active' OR g.company_id IS DISTINCT FROM c.company_id) AND COALESCE(g.status, '') <> 'interviewing' AND ($1::uuid IS NULL OR c.company_id = $1) GROUP BY c.guard_id` },
 ];
-const CHECKERS = allow('super_admin', 'company_admin', 'hr_officer');
+const CHECKERS = allow('super_admin', 'company_admin', 'hr_officer', 'operations_manager');
 const seen = (c, scope) => !(c.platform && scope);
 const run = async (c, scope) => {
   try { const items = await q(`${c.find.replaceAll('$TODAY', today())}`, [scope]); return { items }; }

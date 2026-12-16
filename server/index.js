@@ -19,6 +19,9 @@ import { control } from './control.js';
 import { ussd } from './ussd.js';
 import { finance } from './finance.js';
 import { sync, watchChanges } from './sync.js';
+import { rules } from './rules.js';
+import { buttons, patrol, startPatrolClock } from './patrol.js';
+import { portal } from './portal.js';
 import { sendMail } from './mail.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +72,7 @@ app.post('/api/upload', requireAuth, upload, route(async req => {
   return { key: req.file.filename, url: `${PUBLIC_URL}/uploads/${req.file.filename}` };
 }));
 
-app.use('/api', watchChanges, ussd, auth, ai, guards, company, field, control, inventory, finance, sync);
+app.use('/api', watchChanges, ussd, buttons, auth, ai, patrol, guards, company, field, control, inventory, portal, finance, rules, sync);
 
 app.use((req, res) => res.status(404).json({ error: 'not_found', message: 'Not found.' }));
 app.use((err, req, res, _next) => {
@@ -91,6 +94,7 @@ app.use((err, req, res, _next) => {
 
 await ensureSchema();
 await loadSecret();
+startPatrolClock();
 if (!(process.env.MASTER_PASSWORD || process.env.AMINI_ADMIN_PASSWORD)) console.warn('[auth] MASTER_PASSWORD is not set, so admin@amini.co.tz cannot sign in. Staff accounts are not affected.');
 await releaseStaleInterviews();
 setInterval(releaseStaleInterviews, 10 * 60000).unref();

@@ -288,7 +288,7 @@ guards.patch('/guards/:id', route(async req => {
   } else if (u.role === 'procurement') {
     if (status !== 'active') fail(403, 'Your role cannot edit guards.', 'forbidden');
     fields = { status };
-  } else if (u.role === 'control_room' && same) {
+  } else if (['control_room', 'operations_manager'].includes(u.role) && same) {
     fields = pick(b, ['current_site_id', 'current_shift', 'phone']);
     if (!Object.keys(fields).length) fail(403, 'Your role can only change a guard\'s site, shift or phone.', 'forbidden');
   } else if (u.role === 'supervisor') {
@@ -400,7 +400,7 @@ guards.post('/guards/:id/reset-password', allow('super_admin', 'system_hr', ...H
   return { ok: true };
 }));
 
-guards.post('/guards/:id/ussd-pin', allow('super_admin', 'system_hr', 'control_room', ...HR), route(async req => {
+guards.post('/guards/:id/ussd-pin', allow('super_admin', 'system_hr', 'control_room', 'operations_manager', ...HR), route(async req => {
   const { g, same } = await load(req);
   if (!same && !isPrivileged(req.user)) fail(403, 'This guard does not work for your company.', 'forbidden');
   // An empty PIN clears it, and the guard chooses a new one the next time they dial.

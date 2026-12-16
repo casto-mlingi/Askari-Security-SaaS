@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { day, fail, isUuid, one, q, route, text, tx, uuidOrNull } from './db.js';
 import { allow, companyFor, record, requireAuth } from './auth.js';
 import { today } from './field.js';
+import { overtimeMonth } from './rules.js';
 
 export const finance = Router();
 finance.use(requireAuth);
@@ -172,16 +173,16 @@ export const payeOn = (taxable, bands) => Math.round(bands.reduce((sum, [from, r
 export function payslip(p, r) {
   const basic = Math.round(p.salary * Math.min(1, p.days_employed / p.days_in_month));
   const absence = r.deduct_absence ? Math.min(basic, Math.round(p.salary / r.work_days * p.days_absent)) : 0;
-  const gross = basic - absence + p.additions, nssf = Math.round(gross * r.nssf_employee / 100), paye = payeOn(gross - nssf, r.paye);
+  const gross = basic - absence + Number(p.overtime || 0) + p.additions, nssf = Math.round(gross * r.nssf_employee / 100), paye = payeOn(gross - nssf, r.paye);
   let left = Math.max(0, gross - nssf - paye), cap = Math.min(left, Math.floor(gross * r.equipment_cap / 100));
   const charges = p.charges.map(c => { const amount = Math.min(c.owed, cap); cap -= amount; return { ...c, amount }; }).filter(c => c.amount > 0 || c.owed > 0);
   const equipment = charges.reduce((n, c) => n + c.amount, 0);
   if (p.deductions > left - equipment) fail(400, `The deductions for ${p.name} are more than their pay.`);
   return { ...p, basic, absence, gross, nssf, paye, charges, equipment, net: left - equipment - p.deductions };
 }
-const SLIP = ['run_id', 'guard_id', 'name', 'job', 'nssf_number', 'bank_account', 'salary', 'days_in_month', 'days_employed', 'days_worked', 'days_absent', 'additions', 'deductions', 'charges', 'note', 'basic', 'absence', 'gross', 'nssf', 'paye', 'equipment', 'net'];
+const SLIP = ['run_id', 'guard_id', 'name', 'job', 'nssf_number', 'bank_account', 'salary', 'days_in_month', 'days_employed', 'days_worked', 'days_absent', 'additions', 'deductions', 'charges', 'note', 'basic', 'absence', 'overtime', 'overtime_hours', 'gross', 'nssf', 'paye', 'equipment', 'net'];
 const put = (t, p) => t.one(p.id ? `UPDATE payslips SET ${SLIP.map((k, i) => `${k} = $${i + 1}`).join(', ')} WHERE id = $${SLIP.length + 1} RETURNING *` : `INSERT INTO payslips (${SLIP.join(', ')}) VALUES (${SLIP.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`,
-  [...SLIP.map(k => (k === 'charges' ? JSON.stringify(p.charges) : p[k] ?? null)), ...(p.id ? [p.id] : [])]);
+  [...SLIP.map(k => (k === 'charges' ? JSON.stringify(p.charges) : p[k] ?? (k.startsWith('overtime') ? 0 : null))), ...(p.id ? [p.id] : [])]);
 const daysIn = m => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)), 0)).getUTCDate();
 
 /** Days on post and days missed for everyone employed in a month. */
@@ -212,9 +213,11 @@ finance.get('/payroll/:id', PAY, route(async req => runFull((await byId(req, 'pa
 async function fill(t, run) {
   const days = daysIn(run.month), people = await timesheet(t, run.company_id, run.month), had = await t.q('SELECT * FROM payslips WHERE run_id = $1', [run.id]);
   const owed = await t.q("SELECT id::text, guard_id, item_name, (amount_owed - COALESCE(amount_paid, 0)) AS owed FROM inventory_logs WHERE company_id = $1 AND action = 'return' AND payment_status = 'unpaid' AND amount_owed > COALESCE(amount_paid, 0) ORDER BY created_at", [run.company_id]);
+  const ot = await overtimeMonth(run.company_id, run.month, t), extra = new Map();
+  if (ot.rules.on) for (const d of ot.rows) if (d.status === 'approved') { const x = extra.get(d.guard_id) || { hours: 0, pay: 0 }; x.hours += d.hours; x.pay += d.pay + d.night_pay; extra.set(d.guard_id, x); }
   for (const g of people) {
     const old = had.find(s => s.guard_id === g.id);
-    await put(t, payslip({ ...(old || {}), run_id: run.id, guard_id: g.id, name: g.full_name, job: 'Security guard', nssf_number: g.nssf_number, bank_account: g.bank_account_number, salary: Number(g.salary || 0), days_in_month: days, days_employed: Math.min(days, g.days), days_worked: g.worked, days_absent: g.absent, additions: old?.additions || 0, deductions: old?.deductions || 0, note: old?.note, charges: owed.filter(o => o.guard_id === g.id).map(o => ({ id: o.id, name: o.item_name, owed: Number(o.owed) })) }, run.rules));
+    await put(t, payslip({ ...(old || {}), run_id: run.id, guard_id: g.id, name: g.full_name, job: 'Security guard', nssf_number: g.nssf_number, bank_account: g.bank_account_number, salary: Number(g.salary || 0), days_in_month: days, days_employed: Math.min(days, g.days), days_worked: g.worked, days_absent: g.absent, overtime: extra.get(g.id)?.pay || 0, overtime_hours: extra.get(g.id)?.hours || 0, additions: old?.additions || 0, deductions: old?.deductions || 0, note: old?.note, charges: owed.filter(o => o.guard_id === g.id).map(o => ({ id: o.id, name: o.item_name, owed: Number(o.owed) })) }, run.rules));
   }
   await t.q('DELETE FROM payslips WHERE run_id = $1 AND guard_id IS NOT NULL AND NOT (guard_id = ANY($2))', [run.id, people.map(p => p.id)]);
   return had.length;
@@ -231,7 +234,7 @@ finance.post('/payroll', PAY, route(async (req, res) => {
     // Office staff were typed in by hand, so carry them over from the month before.
     const before = await t.one('SELECT id FROM payroll_runs WHERE company_id = $1 AND month < $2 ORDER BY month DESC LIMIT 1', [company_id, month]);
     const days = daysIn(month);
-    for (const s of before ? await t.q('SELECT * FROM payslips WHERE run_id = $1 AND guard_id IS NULL', [before.id]) : []) await put(t, payslip({ ...s, id: undefined, run_id: r.id, days_in_month: days, days_employed: days, days_worked: 0, days_absent: 0, additions: 0, deductions: 0, note: null, charges: [] }, r.rules));
+    for (const s of before ? await t.q('SELECT * FROM payslips WHERE run_id = $1 AND guard_id IS NULL', [before.id]) : []) await put(t, payslip({ ...s, id: undefined, run_id: r.id, days_in_month: days, days_employed: days, days_worked: 0, days_absent: 0, overtime: 0, overtime_hours: 0, additions: 0, deductions: 0, note: null, charges: [] }, r.rules));
     return r;
   });
   record(req, 'Started payroll', { entity: 'payroll', id: run.id, detail: monthName(month), company_id });
