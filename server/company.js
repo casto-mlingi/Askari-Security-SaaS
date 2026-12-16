@@ -124,7 +124,7 @@ const place = (v, max, name) => { const n = Number(v); return v !== '' && v != n
 company.get('/sites', route(async req => {
   const u = req.user;
   if (isPrivileged(u)) return q('SELECT * FROM sites ORDER BY created_at DESC');
-  if (isSelfOnly(u)) return q("SELECT DISTINCT s.id, s.name, s.lat, s.lng, s.geofence_radius_meters, s.company_id, s.supervisor_id FROM sites s JOIN guards g ON g.id = $1 WHERE s.id = g.current_site_id OR s.id IN (SELECT site_id FROM rosters WHERE guard_id = $1 AND shift_date >= CURRENT_DATE - 1)", [u.id]);
+  if (isSelfOnly(u)) return q("SELECT DISTINCT s.id, s.name, s.lat, s.lng, s.geofence_radius_meters, s.company_id, s.supervisor_id FROM sites s JOIN guards g ON g.id = $1 WHERE s.id = g.current_site_id OR s.id IN (SELECT site_id FROM rosters WHERE guard_id = $1 AND shift_date >= CURRENT_DATE - 1) OR s.id IN (SELECT site_id FROM attendance_logs WHERE guard_id = $1 AND checked_in_at > now() - interval '2 days')", [u.id]);
   return u.company_id ? q('SELECT * FROM sites WHERE company_id = $1 ORDER BY created_at DESC', [u.company_id]) : [];
 }));
 const checkSupervisor = async (id, company_id) => {

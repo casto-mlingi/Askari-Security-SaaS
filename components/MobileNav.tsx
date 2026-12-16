@@ -20,6 +20,7 @@ const FIRST: Record<string, string[]> = {
   supervisor: ['control', 'operations', 'roster', 'overview'],
   control_room: ['control', 'roster', 'operations', 'notices'],
   system_hr: ['wait-approval', 'vetting', 'overview', 'notices'],
+  finance: ['payroll', 'invoices', 'clients', 'overview'],
   procurement: ['procurement', 'stock-in', 'overview', 'notices'],
 };
 const SHORT: Record<string, string> = { 'tactical-monitor': 'Monitor', 'interview-report': 'Report', 'wait-approval': 'Approval', control: 'Control', 'application-status': 'Status', 'profile-update': 'Form' };

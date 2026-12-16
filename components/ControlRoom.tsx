@@ -13,7 +13,7 @@ interface Shift { type: ShiftType; needed: number; starts_at: string; hours: num
 interface SiteRow { id: string; name: string; supervisor_id?: string; supervisor_name?: string; supervisor_phone?: string; check_in_code?: string; shifts: Shift[]; has_posts: boolean }
 interface Free { id: string; full_name: string; phone?: string; current_site_id?: string; site_name?: string; yesterday?: ShiftType; tomorrow?: ShiftType; shifts_in_week: number }
 interface Leave { id: string; guard_id: string; guard_name: string; phone?: string; site_name?: string; start_date: string; end_date: string; reason: string; shifts_affected: number }
-interface Alert { id: string; kind: 'emergency' | 'report' | 'cover_request' | 'outside_zone'; from_name: string; phone?: string; site_id?: string; site_name?: string; detail: string; channel: string; status: 'open' | 'closed'; handled_name?: string; note?: string; created_at: string }
+interface Alert { id: string; kind: 'emergency' | 'report' | 'cover_request' | 'outside_zone' | 'password_help'; from_name: string; phone?: string; site_id?: string; site_name?: string; detail: string; channel: string; status: 'open' | 'closed'; handled_name?: string; note?: string; created_at: string }
 interface Board { date: string; today: string; server_time: string; sms_ready: boolean; sites: SiteRow[]; free: Free[]; leave: Leave[]; alerts: Alert[] }
 interface Slot { site: { id: string; name: string }; shift: ShiftType; date: string }
 
@@ -27,7 +27,7 @@ const STATE: Record<State, { label: string; look: string }> = {
   absent: { label: 'Absent', look: 'bg-red-700 border-red-700 text-white' },
   on_leave: { label: 'On leave', look: 'bg-slate-100 border-slate-300 text-slate-600 line-through' },
 };
-const KIND: Record<Alert['kind'], string> = { emergency: 'Emergency', report: 'Site report', cover_request: 'Needs a guard', outside_zone: 'Outside the zone' };
+const KIND: Record<Alert['kind'], string> = { emergency: 'Emergency', report: 'Site report', cover_request: 'Needs a guard', outside_zone: 'Outside the zone', password_help: 'Forgot password' };
 const HOW: Record<string, string> = { gps: 'by phone location', ussd: 'by USSD', manual: 'marked by staff' };
 const short = (n: string) => { const p = n.trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0]; };
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);

@@ -18,7 +18,7 @@ const bump = (who, parts) => { const v = versions.get(who) || {}; for (const p o
 export const watchChanges = (req, res, next) => {
   const path = req.path;
   if (req.method !== 'GET') res.on('finish', () => {
-    if (res.statusCode >= 400) return;
+    if (res.statusCode >= 400 || path === '/guards/me/draft') return;
     const parts = FEEDS.find(([r]) => r.test(path))?.[1];
     if (!parts) return;
     bump('all', parts);
@@ -57,7 +57,7 @@ const CHECKS = [
   { key: 'two_logins', group: 'Accounts', title: 'Staff shown with a different role or company than their sign-in', help: 'The sign-in decides what they can do. This makes Personnel show the same.', button: 'Match them',
     find: `SELECT p.id, p.full_name AS name, 'Shown as ' || p.role || ', signs in as ' || u.role AS detail FROM profiles p JOIN users u ON u.id = p.id WHERE (lower(u.role) <> lower(p.role) OR (p.company_id IS NULL AND u.company_id IS NOT NULL) OR (u.company_id IS NOT NULL AND u.company_id <> p.company_id)) AND p.role NOT IN ('guard','applicant') AND ($1::uuid IS NULL OR p.company_id = $1)`,
     fix: (t, c) => t.q(`UPDATE profiles p SET role = lower(u.role), company_id = COALESCE(p.company_id, u.company_id), updated_at = now() FROM users u WHERE u.id = p.id AND p.role NOT IN ('guard','applicant') AND (lower(u.role) <> lower(p.role) OR p.company_id IS NULL) AND ($1::uuid IS NULL OR p.company_id = $1)`, [c]).then(() => t.q('UPDATE users u SET company_id = p.company_id FROM profiles p WHERE p.id = u.id AND p.company_id IS NOT NULL AND u.company_id IS DISTINCT FROM p.company_id AND ($1::uuid IS NULL OR p.company_id = $1)', [c])) },
-  { key: 'password_help', group: 'Accounts', title: 'People who forgot their password', help: 'Set a new one in Personnel and tell them. Turn on SMS or email and they can do it themselves.', page: 'registry',
+  { key: 'password_help', group: 'To decide', title: 'People who forgot their password', help: 'Set a new one in Personnel and tell them. Turn on SMS or email and they can do it themselves.', page: 'registry',
     find: `SELECT a.id, a.from_name AS name, a.detail, a.guard_id AS guard FROM field_alerts a WHERE a.kind = 'password_help' AND a.status = 'open' AND ($1::uuid IS NULL OR a.company_id = $1)`, button: 'Mark all as done',
     fix: (t, c, u) => t.q("UPDATE field_alerts SET status = 'closed', handled_by = $2, handled_name = $3, handled_at = now() WHERE kind = 'password_help' AND status = 'open' AND ($1::uuid IS NULL OR company_id = $1)", [c, u.id, u.full_name]) },
   { key: 'supervisor', group: 'Guards', title: 'Guards listed under the wrong supervisor', help: 'A guard reports to the supervisor of their site.', button: 'Match to the site',

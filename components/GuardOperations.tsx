@@ -3,11 +3,12 @@ import { LogIn, LogOut, MapPin, Phone, Siren } from 'lucide-react';
 import { Announcement, AttendanceLog, Guard, LeaveRequest, Profile, Roster, Site } from '../types';
 import FileUploader from './FileUploader';
 import { api } from '../services/api';
+import { monthName, Payslip, slipLines } from './money';
 import { generateAIResponse } from '../services/ai';
 import { Badge, ConfirmModal, cx, EmptyState, formatDate, formatTime, formatTZS, humanize, isoDay, notify, StatusBadge, Tabs } from './ui';
 
 interface Props { guard: Guard; site?: Site; sites: Site[]; supervisor?: Profile; announcements: Announcement[]; leaveRequests: LeaveRequest[]; attendance: AttendanceLog[]; onChanged: (parts: any[]) => void }
-type Tab = 'shifts' | 'report' | 'leave' | 'notices' | 'kit' | 'help';
+type Tab = 'shifts' | 'report' | 'leave' | 'notices' | 'pay' | 'kit' | 'help';
 
 const locate = (timeout = 20000) => new Promise<GeolocationPosition>((ok, no) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout, maximumAge: 10000 }) : no(new Error('none'))));
 
@@ -24,6 +25,9 @@ const GuardOperations: React.FC<Props> = ({ guard, site, sites, supervisor, anno
 
   useEffect(() => { api.get<Roster[]>(`/rosters?start=${isoDay()}&end=${isoDay(Date.now() + 14 * 86400000)}`).then(r => setShifts((r.data || []).sort((a, b) => a.shift_date.localeCompare(b.shift_date)))); }, [guard.id]);
   useEffect(() => { if (tab === 'kit' && !kit) api.get<any>('/inventory/mine').then(r => { if (r.data) setKit(r.data); else notify('error', r.error || 'Equipment did not load.'); }); }, [tab]);
+
+  const [pay, setPay] = useState<Payslip[] | null>(null);
+  useEffect(() => { if (tab === 'pay' && !pay) api.get<Payslip[]>('/payroll/mine').then(r => { if (r.data) setPay(r.data); else notify('error', r.error || 'Your payslips did not load.'); }); }, [tab]);
 
   const siteOf = (id?: string) => sites.find(s => s.id === id)?.name || 'Site';
   const open = attendance.find(a => a.status === 'present' && !a.checked_out_at && Date.now() - Date.parse(a.checked_in_at) < 16 * 3600000);
@@ -62,7 +66,7 @@ const GuardOperations: React.FC<Props> = ({ guard, site, sites, supervisor, anno
         </div>
       </section>
 
-      <Tabs<Tab> label="My shift section" value={tab} onChange={setTab} items={[{ id: 'shifts', label: 'Shifts' }, { id: 'report', label: 'Report' }, { id: 'leave', label: 'Leave' }, { id: 'notices', label: 'Notices', count: announcements.length }, { id: 'kit', label: 'Equipment' }, { id: 'help', label: 'Help' }]} />
+      <Tabs<Tab> label="My shift section" value={tab} onChange={setTab} items={[{ id: 'shifts', label: 'Shifts' }, { id: 'report', label: 'Report' }, { id: 'leave', label: 'Leave' }, { id: 'notices', label: 'Notices', count: announcements.length }, { id: 'pay', label: 'Pay' }, { id: 'kit', label: 'Equipment' }, { id: 'help', label: 'Help' }]} />
       <section className="panel p-4 sm:p-6">
         {tab === 'shifts' && (shifts?.length ? <ul className="divide-y divide-slate-200 -my-2">{shifts.map(s => <li key={s.id} className="py-3 flex items-center justify-between gap-3"><div><p className="font-semibold">{s.shift_date === isoDay() ? 'Today' : new Date(`${s.shift_date}T12:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p><p className="text-slate-600">{humanize(s.shift_type)} shift, {siteOf(s.site_id)}</p></div>{s.status !== 'scheduled' && <StatusBadge status={s.status} />}</li>)}</ul> : <EmptyState title={shifts ? 'No shifts in the next 14 days' : 'Loading your shifts'} hint={shifts ? 'Ask your supervisor if you expected one.' : undefined} />)}
 
@@ -85,6 +89,9 @@ const GuardOperations: React.FC<Props> = ({ guard, site, sites, supervisor, anno
         </div>}
 
         {tab === 'notices' && (announcements.length ? <ul className="divide-y divide-slate-200 -my-3">{announcements.map(a => <li key={a.id} className="py-4"><h2 className="text-lg">{a.title}</h2><p className="text-[15px] text-slate-600">{formatDate(a.created_at)}{a.author_name ? `, ${a.author_name}` : ''}</p><p className="mt-1.5 whitespace-pre-wrap">{a.content}</p></li>)}</ul> : <EmptyState title="No notices" />)}
+
+        {tab === 'pay' && (pay?.length ? <ul className="divide-y divide-slate-200 -my-3">{pay.map((p, i) => <li key={p.id}><details open={i === 0} className="py-3"><summary className="cursor-pointer flex justify-between gap-3 min-h-10 items-center"><span><span className="font-semibold">{monthName(p.month)}</span><span className="block text-slate-600">{p.status === 'paid' ? `Paid ${formatDate(p.paid_on)}` : 'Approved, not paid yet'}</span></span><span className="font-semibold tabular-nums">{formatTZS(p.net)}</span></summary>
+          <dl className="mt-2">{slipLines(p).map(([l, v, k]) => <div key={l} className={cx('flex justify-between gap-4 py-1.5', k === 'sum' && 'font-semibold border-t border-slate-300')}><dt>{l}</dt><dd className="tabular-nums">{k === 'take' && '-'}{Math.round(v).toLocaleString('en-US')}</dd></div>)}</dl>{p.note && <p className="mt-1 text-slate-600">{p.note}</p>}<p className="mt-1 text-sm text-slate-600">{p.company_name}. Ask HR if something looks wrong.</p></details></li>)}</ul> : <EmptyState title={pay ? 'No payslips yet' : 'Loading your payslips'} hint={pay ? 'They appear here when your company approves the payroll.' : undefined} />)}
 
         {tab === 'kit' && (kit ? <div className="space-y-6">
           <div><h2 className="text-xl">What I am holding</h2>{kit.held.length ? <ul className="divide-y divide-slate-200">{kit.held.map(k => <li key={k.id} className="py-3 flex justify-between gap-3"><span><span className="font-medium">{k.quantity} {k.name || 'item'}</span><span className="block text-slate-600">Given {formatDate(k.issued_at)}</span></span><span className="tabular-nums text-right">{formatTZS(Number(k.cost_per_unit || 0) * k.quantity)}<span className="block text-sm text-slate-600">if lost</span></span></li>)}</ul> : <p className="text-slate-600">You are not holding any equipment.</p>}</div>

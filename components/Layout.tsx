@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, KeyRound, LogOut, Menu, Search } from 'lucide-react';
-import { UserRole, Profile, Guard } from '../types';
+import { Company, UserRole, Profile, Guard } from '../types';
 import Sidebar from './Sidebar';
 import MobileNav from './MobileNav';
 import DBStatus from './DBStatus';
@@ -20,9 +20,13 @@ interface LayoutProps {
   unreadAlertsCount?: number;
   onAlerts?: () => void;
   findItems?: FindItem[];
+  /** Given to a super admin, who can look at one company or all of them. */
+  companies?: Company[];
+  company?: string;
+  onCompany?: (id: string) => void;
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, onAlerts, findItems = [] }) => {
+const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, onAlerts, findItems = [], companies, company = '', onCompany }) => {
   const [drawer, setDrawer] = useState(false);
   const [finding, setFinding] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -66,7 +70,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
       <div className="flex flex-col grow min-w-0">
         <header className="h-16 shrink-0 bg-white border-b border-slate-200 flex items-center gap-2 px-3 sm:px-5 lg:px-8 z-20">
           <button type="button" onClick={() => setDrawer(true)} className="btn btn-ghost btn-icon lg:hidden text-slate-700!" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
-          <p className="font-display font-semibold text-lg text-slate-900 truncate grow">{heading}</p>
+          {companies && companies.length > 1 ? <div className="grow min-w-0"><select aria-label="Company to show" className="max-w-full h-10 pr-8 pl-2 -ml-2 rounded-lg bg-transparent font-display font-semibold text-lg text-slate-900 truncate hover:bg-slate-100 cursor-pointer" value={company} onChange={e => onCompany?.(e.target.value)}><option value="">All companies</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            : <p className="font-display font-semibold text-lg text-slate-900 truncate grow">{companies?.length === 1 ? companies[0].name : heading}</p>}
           {staff && <button type="button" onClick={() => setFinding(true)} className="hidden md:flex items-center gap-2 h-10 w-64 px-3 rounded-lg border border-slate-300 text-slate-600 text-[15px] hover:border-slate-400">
             <Search className="w-[18px] h-[18px]" aria-hidden="true" /><span className="grow text-left">Find anything</span><kbd className="text-xs font-sans text-slate-500 border border-slate-300 rounded px-1.5 py-0.5">Ctrl K</kbd>
           </button>}

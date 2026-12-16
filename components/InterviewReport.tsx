@@ -26,7 +26,7 @@ type InterviewLog = {
 
 const InterviewReport: React.FC<InterviewReportProps> = ({ guards, companyId }) => {
   const [logs, setLogs] = useState<InterviewLog[]>([]);
-  useEffect(() => { api.get<InterviewLog[]>('/interview-logs').then(r => { if (r.data) setLogs(r.data); else notify('error', r.error || 'Interviews did not load.'); }); }, [companyId]);
+  useEffect(() => { api.get<InterviewLog[]>(`/interview-logs${companyId ? `?company_id=${companyId}` : ''}`).then(r => { if (r.data) setLogs(r.data); else notify('error', r.error || 'Interviews did not load.'); }); }, [companyId]);
 
   const commentsOf = (l: InterviewLog): any => {
     try { return (typeof l.comments === 'string' ? JSON.parse(l.comments) : l.comments) || {}; } catch { return {}; }

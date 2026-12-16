@@ -65,7 +65,7 @@ const ProcurementDashboard: React.FC<ProcurementDashboardProps> = ({ guards, com
   const [editing, setEditing] = useState<InventoryItem | null>(null);
 
   useEffect(() => {
-    Promise.all([api.get<InventoryItem[]>('/inventory/items'), api.get<InventoryCustody[]>('/inventory/custody'), api.get<InventoryLog[]>('/inventory/logs')]).then(([i, c, l]) => {
+    Promise.all([api.get<InventoryItem[]>(`/inventory/items${companyId ? `?company_id=${companyId}` : ''}`), api.get<InventoryCustody[]>(`/inventory/custody${companyId ? `?company_id=${companyId}` : ''}`), api.get<InventoryLog[]>(`/inventory/logs${companyId ? `?company_id=${companyId}` : ''}`)]).then(([i, c, l]) => {
       setItems(i.data || []); setCustody(c.data || []); setLogs(l.data || []); setLoading(false);
       const failed = i.error || c.error || l.error;
       if (failed) notify('error', `Stock did not load: ${failed}`);

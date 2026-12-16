@@ -1,10 +1,10 @@
 import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Layout from './components/Layout';
 import Auth from './components/Auth';
-import { canOpen, getNavItems, homeOf } from './components/navigation';
+import { canOpen, getNavItems, homeOf, ONE_COMPANY } from './components/navigation';
 import { FindItem } from './components/QuickFind';
 import { NotificationManager } from './components/Notification';
-import { humanize, notify } from './components/ui';
+import { formatDate, humanize, isoDay, notify } from './components/ui';
 import { presetFilter } from './components/ui/filters';
 import { api, session } from './services/api';
 import { Announcement, ApiResponse, AttendanceLog, Company, DisciplinaryCode, DisciplinaryRecord, Guard, IncidentReport, LeaveRequest, Profile, ResubmitRequest, Site, UserRole } from './types';
@@ -27,9 +27,12 @@ const TacticalMonitor = lazy(() => import('./components/TacticalMonitor'));
 const DisciplinaryManager = lazy(() => import('./components/DisciplinaryManager'));
 const PersonnelRegistry = lazy(() => import('./components/PersonnelRegistry'));
 const CompanyRegistry = lazy(() => import('./components/CompanyRegistry'));
-const ArchitectureOverview = lazy(() => import('./components/ArchitectureOverview'));
-const ERDView = lazy(() => import('./components/ERDView'));
-const SqlSchema = lazy(async () => { const [{ default: CodeBlock }, { AMINI_SQL_SCHEMA }] = await Promise.all([import('./components/CodeBlock'), import('./constants/sql')]); return { default: () => <CodeBlock code={AMINI_SQL_SCHEMA} /> }; });
+const Payroll = lazy(() => import('./components/Payroll'));
+const Clients = lazy(() => import('./components/Clients'));
+const Plans = lazy(() => import('./components/Plans'));
+const DataCheck = lazy(() => import('./components/DataCheck'));
+const Access = lazy(() => import('./components/Access'));
+const SystemPage = lazy(() => import('./components/SystemPage'));
 const InterviewReport = lazy(() => import('./components/InterviewReport'));
 const ApplicantDashboard = lazy(() => import('./components/ApplicantDashboard'));
 const GuardOperations = lazy(() => import('./components/GuardOperations'));
@@ -58,6 +61,11 @@ const PAGES: Record<string, () => Promise<unknown>> = {
   'interview-report': () => import('./components/InterviewReport'),
   'wait-approval': () => import('./components/WaitForApproval'),
   'roster': () => import('./components/RosterManager'),
+  'payroll': () => import('./components/Payroll'),
+  'clients': () => import('./components/Clients'),
+  'invoices': () => import('./components/Clients'),
+  'data-check': () => import('./components/DataCheck'),
+  'access': () => import('./components/Access'),
   'application-status': () => import('./components/ApplicantDashboard'),
   'profile-update': () => import('./components/IntakeManager'),
   'notice-board': () => import('./components/NoticeBoard'),
@@ -87,7 +95,8 @@ const App: React.FC = () => {
   const [tab, showTab] = useState(() => homeOf(savedAccount()?.role));
   // The page you are on stays until the next one is ready, instead of flashing a loading message.
   const setTab = useCallback((t: string) => startTransition(() => showTab(t)), []);
-  const [data, setData] = useState<Data>(EMPTY);
+  const [full, setData] = useState<Data>(EMPTY);
+  const [picked, setPicked] = useState(() => { try { return sessionStorage.getItem('amini_company') || ''; } catch { return ''; } });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [endedNote, setEndedNote] = useState('');
@@ -100,6 +109,16 @@ const App: React.FC = () => {
   const role = String(account?.role || '').toLowerCase();
   const userRole = role as UserRole;
   const companyId = account?.company_id || undefined;
+  // A super admin can look at one company at a time. Every page then shows only that company.
+  const only = role === 'super_admin' && full.companies.some(c => c.id === picked) ? picked : '';
+  const data = useMemo<Data>(() => {
+    if (!only) return full;
+    const own = new Set(full.guards.filter(g => g.company_id === only).map(g => g.id)), sites = full.sites.filter(s => s.company_id === only), here = new Set(sites.map(s => s.id)), name = full.companies.find(c => c.id === only)?.name;
+    return { ...full, sites, guards: full.guards.filter(g => own.has(g.id) || g.status === 'marketplace'), profiles: full.profiles.filter(p => p.company_id === only), records: full.records.filter(r => own.has(r.guard_id)), codes: full.codes.filter(c => !c.company_id || c.company_id === only),
+      leave: full.leave.filter(l => own.has(l.guard_id)), attendance: full.attendance.filter(a => here.has(a.site_id)), notices: full.notices.filter(n => !n.company_id || n.company_id === only), blacklist: full.blacklist.filter(g => g.company_id === only), alerts: full.alerts.filter(a => a.company_name === name) };
+  }, [full, only]);
+  const workId = companyId || only || (full.companies.length === 1 ? full.companies[0].id : undefined);
+  const pickCompany = (id: string) => { setPicked(id); try { sessionStorage.setItem('amini_company', id); } catch { } };
   const isGuard = role === 'guard', isApplicant = role === 'applicant';
   const privileged = role === 'super_admin' || role === 'system_hr';
 
@@ -163,6 +182,25 @@ const App: React.FC = () => {
     document.addEventListener('visibilitychange', back);
     return () => { window.removeEventListener('amini:session-ended', ended); document.removeEventListener('visibilitychange', back); };
   }, [signOut, load]);
+
+  // Someone else's change reaches this screen within 20 seconds. Only the lists that changed are fetched again.
+  useEffect(() => {
+    if (!account || loading) return;
+    let last: { started: number; v: Record<string, number> } | null = null, off = false;
+    const look = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const r = await api.get<{ started: number; v: Record<string, number> }>('/sync/versions');
+      if (off || !r.data) return;
+      const before = last; last = r.data;
+      if (!before) return;
+      if (before.started !== r.data.started) return load();
+      const parts = ALL.filter(k => (r.data!.v[k] || 0) !== (before.v[k] || 0));
+      if (parts.length) load(parts);
+    };
+    look();
+    const t = setInterval(look, 20000);
+    return () => { off = true; clearInterval(t); };
+  }, [account?.id, loading, load]);
 
   /** Runs a change on the server and only shows it as done once the server has said yes. */
   const act = useCallback(async <T,>(request: Promise<ApiResponse<T>>, done: string | null, after?: (out: T) => void): Promise<boolean> => {
@@ -237,6 +275,9 @@ const App: React.FC = () => {
 
   if (!account) return <NotificationManager><Auth onSession={signIn} note={endedNote} /></NotificationManager>;
 
+  const mine = role === 'company_admin' ? full.companies.find(c => c.id === companyId) : undefined, today = isoDay();
+  const planNote = !mine?.paid_until ? '' : mine.paid_until < today ? `Your AMINI plan ended on ${formatDate(mine.paid_until)}. Contact AMINI to renew it.` : mine.paid_until <= isoDay(Date.now() + 14 * 86400000) ? `Your AMINI plan ends on ${formatDate(mine.paid_until)}.` : '';
+
   const page = () => {
     if (isApplicant || isGuard) {
       if (!me) return loading ? <Loading /> : <div className="panel p-8 text-center"><p>{loadError || 'Your record could not be loaded.'}</p><button type="button" className="btn btn-primary mt-4" onClick={() => load()}>Try again</button></div>;
@@ -250,9 +291,11 @@ const App: React.FC = () => {
     if (tab === 'intake-edit' && intakeGuard) return <IntakeManager key={intakeGuard.id} guards={data.guards} userRole={userRole} onComplete={intakeDone} isApplicantFlow applicantData={intakeGuard} />;
     if (!canOpen(role, tab)) return <p className="panel p-8 text-center text-slate-600">Your role cannot open this page.</p>;
     const staffUser = user as Profile;
+    if (ONE_COMPANY.includes(tab) && !workId) return <section className="panel p-6 sm:p-8 max-w-xl"><h1 className="text-2xl">Which company?</h1><p className="mt-1 text-slate-600">This page works on one company at a time. You can change it at the top of the screen.</p>
+      <div className="mt-4 flex flex-wrap gap-2">{full.companies.map(c => <button key={c.id} type="button" className="btn btn-secondary" onClick={() => pickCompany(c.id)}>{c.name}</button>)}{!full.companies.length && <button type="button" className="btn btn-primary" onClick={() => setTab('companies')}>Add a company first</button>}</div></section>;
     switch (tab) {
       case 'overview': return <Dashboard guards={companyGuards} sites={data.sites} incidents={incidents} disciplinaryCodes={data.codes} leaveRequests={data.leave} profiles={data.profiles} companies={data.companies} redAlerts={data.alerts} userRole={userRole} loading={loading} onOpenGuard={openGuard} onNavigate={setTab} onBlacklist={blacklist} />;
-      case 'control': return <ControlRoom role={role} companies={data.companies} companyId={companyId} onOpenGuard={openGuard} onLeaveChanged={() => load(['leave'])} onNavigate={setTab} />;
+      case 'control': return <ControlRoom key={only} role={role} companies={data.companies} companyId={companyId || only || undefined} onOpenGuard={openGuard} onLeaveChanged={() => load(['leave'])} onNavigate={setTab} />;
       case 'ussd': return <UssdDesk guards={companyGuards.filter(g => g.company_id && g.status === 'active')} profiles={data.profiles} sites={data.sites} companies={data.companies} role={role} companyId={companyId} onGuardChanged={patchGuard} />;
       case 'notices': return <Notices notices={data.notices} companies={data.companies} role={role} onPost={(title, content, company) => act(api.post<Announcement>('/announcements', { title, content, company_id: company }), 'Notice posted.', a => change('notices', l => [a, ...l]))} onDelete={id => act(api.delete(`/announcements/${id}`), 'Notice deleted.', () => change('notices', l => l.filter(a => a.id !== id)))} />;
       case 'activity': return <ActivityLog isSuperAdmin={role === 'super_admin'} />;
@@ -262,9 +305,9 @@ const App: React.FC = () => {
         onRequestEdit={(id, reason) => act(api.post(`/guards/${id}/request-improvement`, { reason }), 'The applicant can now change their application.', () => patchGuard(id, { status: 'improvement_required' }))} />;
       case 'vetting': return <VettingWorkflow guards={companyGuards} sites={data.sites} profiles={data.profiles} companies={data.companies} incidents={incidents} disciplinaryCodes={data.codes} onLock={lockGuard} onFinalize={finalize} onGuardChanged={patchGuard} currentUser={staffUser} resubmitRequests={data.edits.filter(r => r.status === 'pending')}
         onResubmitDecision={(requestId, guardId, status) => { act(api.patch<ResubmitRequest>(`/resubmit-requests/${requestId}`, { status }), status === 'approved' ? 'Allowed. The applicant can edit again.' : 'Request rejected.', r => { change('edits', l => l.map(x => (x.id === requestId ? r : x))); if (status === 'approved') patchGuard(guardId, { status: 'draft' }); }); }} />;
-      case 'interview-report': return <InterviewReport guards={companyGuards} companyId={companyId} />;
-      case 'procurement': return <ProcurementDashboard guards={companyGuards} companyId={companyId} onGuardChanged={patchGuard} />;
-      case 'stock-in': return <StockInPage companyId={companyId as string} />;
+      case 'interview-report': return <InterviewReport guards={companyGuards} companyId={companyId || only || undefined} />;
+      case 'procurement': return <ProcurementDashboard key={workId} guards={companyGuards} companyId={workId} onGuardChanged={patchGuard} />;
+      case 'stock-in': return <StockInPage key={workId} companyId={workId as string} />;
       case 'operations': return <OperationsEngine guards={companyGuards} sites={data.sites} incidents={incidents} siteReports={siteReports} attendance={data.attendance} disciplinaryCodes={data.codes} currentUser={staffUser} onReportIncident={reportIncident} onAttendance={() => load(['attendance'])} />;
       case 'roster': return <RosterPage guards={companyGuards} sites={data.sites} currentUser={staffUser} userRole={userRole} />;
       case 'tactical-monitor': return <TacticalMonitor sites={data.sites} guards={companyGuards} attendanceLogs={data.attendance} onRefresh={() => load(['attendance'])} />;
@@ -277,25 +320,29 @@ const App: React.FC = () => {
         onDelete={id => act(api.delete(`/sites/${id}`), 'Site deleted.', () => change('sites', l => l.filter(s => s.id !== id)))}
         onNewCode={id => act(api.post<Site>(`/sites/${id}/new-code`), 'New code made. Post it at the site.', s => change('sites', l => l.map(x => (x.id === id ? s : x))))}
         onMoveGuard={(id, siteId) => act(api.patch<Guard>(`/guards/${id}`, { current_site_id: siteId || null }), siteId ? 'Guard moved.' : 'Guard removed from the site.', g => patchGuard(id, g))} />;
-      case 'blacklisted': return <BlacklistManager guards={data.blacklist} incidents={incidents} disciplinaryCodes={data.codes} companies={data.companies} canReinstate={role === 'super_admin'} onReinstateGuard={reinstate} />;
+      case 'blacklisted': return <BlacklistManager guards={data.blacklist} incidents={incidents} disciplinaryCodes={data.codes} companies={data.companies} canReinstate={privileged} onReinstateGuard={reinstate} />;
       case 'registry': return <PersonnelRegistry profiles={data.profiles} guards={data.guards} companies={data.companies} sites={data.sites} currentUser={staffUser} onViewGuardAudit={openGuard} onGuardChanged={patchGuard} onBlacklist={blacklist}
         onUpdateStaff={(id, u) => { change('profiles', l => ((u as any).deleted ? l.filter(p => p.id !== id) : l.map(p => (p.id === id ? { ...p, ...u } : p)))); if ((u as any).deleted) load(['sites', 'guards']); }}
         onAddStaff={p => change('profiles', l => [p as Profile, ...l])} onOpenIntakeEditor={g => { setIntakeGuard(g); setTab('intake-edit'); }} />;
       case 'companies': return <CompanyRegistry companies={data.companies} profiles={data.profiles} guards={data.guards} incidents={incidents} onAddCompany={c => change('companies', l => [c as Company, ...l])} onAddStaff={p => change('profiles', l => [p as Profile, ...l])}
         onUpdateCompany={(id, u) => change('companies', l => l.map(c => (c.id === id ? { ...c, ...u } : c)))}
         onToggleActive={id => { const c = data.companies.find(x => x.id === id); if (c) act(api.patch<Company>(`/companies/${id}`, { is_active: !c.is_active }), c.is_active ? 'Company suspended. Its people cannot sign in.' : 'Company active again.', n => change('companies', l => l.map(x => (x.id === id ? n : x)))); }} />;
-      case 'architecture': return <ArchitectureOverview />;
-      case 'erd-view': return <ERDView />;
-      case 'sql-schema': return <SqlSchema />;
+      case 'payroll': return <Payroll key={workId} companyId={workId!} companyName={data.companies.find(c => c.id === workId)?.name || ''} role={role} onGuardsChanged={() => load(['guards'])} />;
+      case 'clients': case 'invoices': return <Clients key={`${workId}${tab}`} companyId={workId!} tab={tab} />;
+      case 'plans': return <Plans onChanged={() => load(['companies'])} />;
+      case 'data-check': return <DataCheck key={only} companyId={only || undefined} companies={data.companies} pages={new Map(getNavItems(userRole, user).map(p => [p.tab, p.label]))} onOpenGuard={openGuard} onNavigate={setTab} onFixed={() => load()} />;
+      case 'access': return <Access profiles={data.profiles} superAdmin={role === 'super_admin'} />;
+      case 'system': return <SystemPage />;
       default: return null;
     }
   };
 
   return (
     <NotificationManager>
-      <Layout activeTab={tab} setActiveTab={t => { setIntakeGuard(null); setTab(t); }} userRole={userRole} currentUser={user} companyName={data.companies.find(c => c.id === companyId)?.name} unreadAlertsCount={alertCount} onAlerts={() => setTab(canOpen(role, 'control') && role !== 'super_admin' ? 'control' : 'overview')} findItems={findItems}
+      <Layout activeTab={tab} setActiveTab={t => { setIntakeGuard(null); setTab(t); }} userRole={userRole} currentUser={user} companyName={data.companies.find(c => c.id === companyId)?.name} unreadAlertsCount={alertCount} companies={role === 'super_admin' ? full.companies : undefined} company={only} onCompany={pickCompany} onAlerts={() => setTab(canOpen(role, 'control') && role !== 'super_admin' ? 'control' : 'overview')} findItems={findItems}
         onLogout={() => { api.post('/auth/logout'); signOut(); }}>
         {loadError && !isGuard && !isApplicant && <div role="alert" className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-900 flex flex-wrap items-center justify-between gap-3"><span>Some information did not load. {loadError}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => load()}>Try again</button></div>}
+        {planNote && <p className="mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200">{planNote}</p>}
         <Suspense fallback={<Loading />}>
           {page()}
           {openedGuard && <ForensicDisclosure guard={openedGuard} incidents={reports} disciplinaryCodes={data.codes} currentUser={user} onClose={() => setOpenedGuard(null)}

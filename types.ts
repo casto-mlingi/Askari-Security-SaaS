@@ -8,7 +8,8 @@ export enum UserRole {
   SYSTEM_HR = 'system_hr',
   CONTROL_ROOM = 'control_room',
   GUARD = 'guard',
-  REG_OFFICER = 'reg_officer'
+  REG_OFFICER = 'reg_officer',
+  FINANCE = 'finance'
 }
 
 export enum SubscriptionStatus {
@@ -82,6 +83,9 @@ export interface Company {
   address?: string;
   subscription?: Subscription;
   is_active: boolean;
+  plan?: string;
+  max_guards?: number | null;
+  paid_until?: string | null;
   created_at: string;
   updated_at?: string;
 }

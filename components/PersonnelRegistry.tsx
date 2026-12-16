@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { Profile, Company, UserRole, Guard, Site, SecurityTraining } from '../types';
 import { api } from '../services/api';
-import { Badge, ConfirmModal, formatDate, humanize, Initial, Modal, notify, PageHeader, ReasonModal, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { Badge, ConfirmModal, formatDate, Initial, Modal, notify, PageHeader, ReasonModal, roleName, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 const TRAINING: Array<[SecurityTraining, string]> = [['k9_handler', 'K-9 handler'], ['fire_safety', 'Fire safety']];
@@ -65,7 +65,8 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   const isCompanyAdmin = currentUser.role === UserRole.COMPANY_ADMIN;
   const availableRoles = useMemo(() => {
     const field = [UserRole.SUPERVISOR, UserRole.CONTROL_ROOM, UserRole.PROCUREMENT, UserRole.REG_OFFICER];
-    return isSuperAdmin ? [UserRole.COMPANY_ADMIN, UserRole.HR_OFFICER, ...field, UserRole.SYSTEM_HR] : isCompanyAdmin ? [...field, UserRole.HR_OFFICER] : field;
+    const admin = [...field, UserRole.FINANCE];
+    return isSuperAdmin ? [UserRole.COMPANY_ADMIN, UserRole.HR_OFFICER, ...admin, UserRole.SYSTEM_HR] : isCompanyAdmin ? [...admin, UserRole.HR_OFFICER] : field;
   }, [isSuperAdmin, isCompanyAdmin]);
   const mayManage = (p: Profile) => p.id !== currentUser.id && availableRoles.includes(p.role);
 
@@ -97,7 +98,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
     id: 'staff',
     search: p => `${p.full_name} ${p.email} ${p.phone || ''}`,
     facets: [
-      { key: 'role', label: 'Role', get: p => p.role, format: humanize },
+      { key: 'role', label: 'Role', get: p => p.role, format: roleName },
       { key: 'status', label: 'Status', get: p => (p.is_active ? 'active' : 'inactive'), format: statusLabel },
       ...(isSuperAdmin ? [companyFacet] : []),
     ],
@@ -150,7 +151,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
 
   const staffColumns: Column<Profile>[] = [
     { key: 'name', header: 'Name', sort: 'name', mobile: 'title', cell: p => <div className="flex items-center gap-3 min-w-0"><Initial name={p.full_name} /><div className="min-w-0"><p className="font-semibold truncate">{p.full_name}</p><p className="text-sm text-slate-600 truncate">{p.email}</p></div></div> },
-    { key: 'role', header: 'Role', sort: 'role', cell: p => humanize(p.role) },
+    { key: 'role', header: 'Role', sort: 'role', cell: p => roleName(p.role) },
     ...(isSuperAdmin ? [{ key: 'company', header: 'Company', sort: 'company', cell: (p: Profile) => getCompanyName(p.company_id) }] : []),
     { key: 'status', header: 'Status', cell: p => <StatusBadge status={p.is_active ? 'active' : 'inactive'} /> },
     { key: 'added', header: 'Added', sort: 'added', className: 'hidden xl:table-cell', cell: p => <span className="whitespace-nowrap">{formatDate(p.created_at)}</span> },
@@ -190,7 +191,7 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
       <Tabs label="Personnel type" value={view} onChange={setView} items={[{ id: 'staff', label: 'Staff', count: staff.length }, { id: 'guards', label: 'Guards', count: companyGuards.length }]} />
 
       {view === 'staff' ? <>
-        <FilterBar f={staffFilter} placeholder="Search name or email" onExport={() => exportCsv('staff', ['Name', 'Email', 'Role', 'Company', 'Status', 'Added'], staffFilter.filtered.map(p => [p.full_name, p.email, humanize(p.role), getCompanyName(p.company_id), p.is_active ? 'Active' : 'Inactive', formatDate(p.created_at)]))} />
+        <FilterBar f={staffFilter} placeholder="Search name or email" onExport={() => exportCsv('staff', ['Name', 'Email', 'Role', 'Company', 'Status', 'Added'], staffFilter.filtered.map(p => [p.full_name, p.email, roleName(p.role), getCompanyName(p.company_id), p.is_active ? 'Active' : 'Inactive', formatDate(p.created_at)]))} />
         <DataTable f={staffFilter} columns={staffColumns} rowKey={p => p.id} noun="staff" emptyTitle="No staff yet" emptyHint="Add the first person to give them access." />
       </> : <>
         <FilterBar f={guardFilter} placeholder="Search name, NIDA number or phone" onExport={() => exportCsv('guards', ['Name', 'NIDA number', 'Phone', 'Status', 'Site', 'Company', 'Training', 'Score %', 'Added'], guardFilter.filtered.map(g => [g.full_name, g.nida_number, g.phone, statusLabel(g.status), getSiteName(g.current_site_id), g.company_id ? getCompanyName(g.company_id) : '', (g.security_training || []).map(t => TRAINING.find(x => x[0] === t)?.[1] || t).join('; '), g.performance_score || 0, formatDate(g.created_at)]))} />
@@ -229,13 +230,13 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
             <label className="block sm:col-span-2"><span className="field-label">Email</span><input required type="email" className="field" value={newEmail} onChange={e => setNewEmail(e.target.value)} /></label>
             <label className="block sm:col-span-2"><span className="field-label">Phone</span><input type="tel" className="field" placeholder="0755 123 456" value={newPhone} onChange={e => setNewPhone(e.target.value)} /></label>
             {isSuperAdmin && newRole !== UserRole.SYSTEM_HR && <label className="block sm:col-span-2"><span className="field-label">Company</span><select required className="field" value={selectedCompanyForStaff} onChange={e => setSelectedCompanyForStaff(e.target.value)}><option value="">Choose a company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
-            <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.map(r => <option key={r} value={r}>{humanize(r)}</option>)}</select></label>
+            <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.map(r => <option key={r} value={r}>{roleName(r)}</option>)}</select></label>
             <label className="block"><span className="field-label">First password</span><input required minLength={8} type="password" autoComplete="new-password" className="field" value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
           </form>
         </Modal>
       )}
       {editing && <Modal title="Edit staff" description={editing.email} onClose={() => setEditing(null)} footer={<><button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>Cancel</button><button type="submit" form="edit-staff" className="btn btn-primary" disabled={isSyncing}>Save</button></>}>
-        <form id="edit-staff" onSubmit={saveStaff} className="space-y-4"><label className="block"><span className="field-label">Full name</span><input required className="field" value={newName} onChange={e => setNewName(e.target.value)} /></label><label className="block"><span className="field-label">Phone</span><input type="tel" className="field" value={newPhone} onChange={e => setNewPhone(e.target.value)} /></label>{editing.role !== UserRole.SYSTEM_HR && <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.filter(r => r !== UserRole.SYSTEM_HR).map(r => <option key={r} value={r}>{humanize(r)}</option>)}</select></label>}</form></Modal>}
+        <form id="edit-staff" onSubmit={saveStaff} className="space-y-4"><label className="block"><span className="field-label">Full name</span><input required className="field" value={newName} onChange={e => setNewName(e.target.value)} /></label><label className="block"><span className="field-label">Phone</span><input type="tel" className="field" value={newPhone} onChange={e => setNewPhone(e.target.value)} /></label>{editing.role !== UserRole.SYSTEM_HR && <label className="block"><span className="field-label">Role</span><select className="field" value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>{availableRoles.filter(r => r !== UserRole.SYSTEM_HR).map(r => <option key={r} value={r}>{roleName(r)}</option>)}</select></label>}</form></Modal>}
       {blacklisting && <ReasonModal danger title={`Blacklist ${blacklisting.full_name}?`} body="They are removed from their site and no company on AMINI can hire them." confirmLabel="Blacklist" onConfirm={reason => onBlacklist(blacklisting.id, reason)} onClose={() => setBlacklisting(null)} />}
       {confirming && <ConfirmModal title={confirming.title} body={confirming.body} confirmLabel={confirming.label} onConfirm={confirming.run} onClose={() => setConfirming(null)} />}
     </div>

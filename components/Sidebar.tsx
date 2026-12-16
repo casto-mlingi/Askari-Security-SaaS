@@ -4,7 +4,7 @@ import { UserRole, Profile, Guard } from '../types';
 import AvatarImage from './AvatarImage';
 import { getNavItems, isGuardRecord, NavItem } from './navigation';
 import Logo from './Logo';
-import { cx, humanize } from './ui';
+import { cx, roleName } from './ui';
 
 interface SidebarProps {
   activeTab: string;
@@ -62,7 +62,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, cu
         <AvatarImage filename={photo} alt={currentUser?.full_name} fallbackLetter={currentUser?.full_name?.[0] || 'U'} className="w-9 h-9 rounded-lg object-cover" />
         {!collapsed && <div className="min-w-0 grow">
           <p className="font-medium truncate leading-tight">{currentUser?.full_name || 'User'}</p>
-          <p className="text-sm text-white/90 truncate leading-tight">{humanize(userRole || (guard ? 'guard' : 'applicant'))}</p>
+          <p className="text-sm text-white/90 truncate leading-tight">{roleName(userRole || (guard ? 'guard' : 'applicant'))}</p>
         </div>}
         {onToggleCollapsed && <button type="button" onClick={onToggleCollapsed} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} className="w-9 h-9 grid place-items-center rounded-lg text-white hover:bg-white/10 shrink-0">
           {collapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}

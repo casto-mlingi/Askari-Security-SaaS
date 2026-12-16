@@ -38,6 +38,10 @@ const TONES: Record<Tone, string> = {
   info: 'bg-blue-50 text-blue-800 border-blue-200',
   neutral: 'bg-slate-100 text-slate-700 border-slate-200',
 };
+/** Roles whose everyday name is not their stored name. */
+const ROLE_NAMES: Record<string, string> = { finance: 'Accountant', procurement: 'Storekeeper', reg_officer: 'Registration officer', hr_officer: 'HR officer', system_hr: 'System HR' };
+export const roleName = (role?: string | null) => ROLE_NAMES[String(role || '').toLowerCase()] || humanize(role);
+
 const STATUS: Record<string, [string, Tone]> = {
   active: ['Active', 'good'], passed: ['Passed', 'good'], approved: ['Approved', 'good'], present: ['Present', 'good'], paid: ['Paid', 'good'],
   inactive: ['Inactive', 'neutral'], suspended: ['Suspended', 'bad'], draft: ['Draft', 'neutral'],
@@ -126,6 +130,7 @@ export const Initial: React.FC<{ name?: string }> = ({ name }) => (
   </span>
 );
 
+const openModals: object[] = [];
 export const Modal: React.FC<{ title: string; description?: string; onClose: () => void; size?: 'sm' | 'md' | 'lg'; footer?: React.ReactNode; children: React.ReactNode }> = ({ title, description, onClose, size = 'sm', footer, children }) => {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -134,8 +139,10 @@ export const Modal: React.FC<{ title: string; description?: string; onClose: () 
     const previous = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>('[data-autofocus], .modal-body input, .modal-body select, .modal-body textarea');
     (first || ref.current)?.focus();
+    const me = {}; openModals.push(me); // only the one on top answers the keyboard
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); return; }
+      if (openModals[openModals.length - 1] !== me) return;
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); closeRef.current(); return; }
       if (e.key !== 'Tab' || !ref.current) return;
       const nodes = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
       if (!nodes.length) return;
@@ -144,7 +151,7 @@ export const Modal: React.FC<{ title: string; description?: string; onClose: () 
       else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
     };
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); previous?.focus?.(); };
+    return () => { document.removeEventListener('keydown', onKey); openModals.splice(openModals.indexOf(me), 1); previous?.focus?.(); };
   }, []);
   return (
     <div className="fixed inset-0 z-[1200] bg-slate-950/50 flex items-end sm:items-center justify-center sm:p-6" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
