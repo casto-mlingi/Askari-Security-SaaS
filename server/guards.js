@@ -81,7 +81,8 @@ guards.get('/guards', route(async req => {
 /** Everything the tables and filters need, without empty fields or full histories. About a third of the size. */
 async function slimList(rows, user) {
   if (!rows.length) return [];
-  const extra = new Map((await q(`SELECT g.id, (SELECT COUNT(*)::int FROM guarantors x WHERE x.guard_id = g.id) AS refs, (SELECT json_agg(json_build_object('level', e.level) ORDER BY e.created_at) FROM education_records e WHERE e.guard_id = g.id) AS edu FROM guards g WHERE g.id = ANY($1)`, [rows.map(g => g.id)])).map(r => [r.id, r]));
+  const extra = new Map((await q(`SELECT g.id, (SELECT COUNT(*)::int FROM guarantors x WHERE x.guard_id = g.id) AS refs, (SELECT json_agg(json_build_object('level', e.level) ORDER BY e.created_at) FROM education_records e WHERE e.guard_id = g.id) AS edu FROM guards g WHERE g.id = ANY($1)`, [rows.map(g => g.id)])
+    .catch(e => { console.error('[error] guard list extras:', e.message); return []; })).map(r => [r.id, r])); // the list still opens without them
   return rows.map(g => {
     const { out } = present(g, user), x = extra.get(g.id);
     const keep = Object.fromEntries(Object.entries(out).filter(([k, v]) => v !== null && v !== '' && !(k.endsWith('_url') && k !== 'passport_photo_url')));

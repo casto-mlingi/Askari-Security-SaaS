@@ -81,6 +81,8 @@ app.use((err, req, res, _next) => {
     console.error(`[error] ${req.method} ${req.path}:`, err.stack || err.message);
     sendMail(`AMINI server error on ${req.method} ${req.path.replace(/[0-9a-f-]{36}/g, ':id')}`, String(err.message));
     message = 'Something went wrong on the server. Try again in a moment.';
+    // Class 42 is about the database's structure, never about a person, so the platform owner may see it.
+    if (req.user?.role === 'super_admin' && /^42/.test(String(err.code))) message += ` (Database: ${err.message})`;
   }
   if (!res.headersSent) res.status(status).json({ error: typeof code === 'string' && !/^\d/.test(code) ? code : 'error', message });
 });

@@ -66,14 +66,20 @@ const ROLES = "'super_admin','system_hr','company_admin','company_hr','superviso
 /** Splits "a int, b numeric(1,2)" on top-level commas only. */
 const splitColumns = s => s.replace(/\s+/g, ' ').split(/,(?![^(]*\))/).map(x => x.trim()).filter(Boolean);
 
+/** Plain columns of a table above, so a table that already exists in an older form gets the ones it lacks. */
+const baseColumns = def => splitColumns(def.slice(def.indexOf('(') + 1, -1)).filter(c => !/^(id|key|PRIMARY|CONSTRAINT) /.test(c))
+  .map(c => c.replace(/ (PRIMARY KEY|NOT NULL|UNIQUE|CONSTRAINT \w+|REFERENCES \w+\(\w+\)( ON DELETE (CASCADE|SET NULL))?)/g, ''));
+
 export async function ensureSchema() {
   let skipped = 0;
   const step = async (label, sql) => { try { await q(sql); } catch (e) { skipped++; console.warn(`[schema] skipped ${label}: ${e.message}`); } };
 
   await step('pgcrypto', 'CREATE EXTENSION IF NOT EXISTS pgcrypto');
   for (const t of TABLES) await step(t.split('(')[0], `CREATE TABLE IF NOT EXISTS ${t}`);
-  for (const [table, cols] of Object.entries(COLUMNS)) {
-    await step(`${table} columns`, `ALTER TABLE ${table} ${splitColumns(cols).map(c => `ADD COLUMN IF NOT EXISTS ${c}`).join(', ')}`);
+  for (const t of TABLES) {
+    const table = t.split('(')[0], cols = [...baseColumns(t), ...splitColumns(COLUMNS[table] || '')].map(c => `ADD COLUMN IF NOT EXISTS ${c}`);
+    // All at once is quicker. If the database refuses one, add them singly so the others still go in.
+    try { await q(`ALTER TABLE ${table} ${cols.join(', ')}`); } catch { for (const c of cols) await step(`${table}: ${c}`, `ALTER TABLE ${table} ${c}`); }
   }
   // Sign-up leaves the NIDA number for later. Stored as '' it clashed with the next person to sign up.
   await step('blank NIDA numbers', 'ALTER TABLE guards ALTER COLUMN nida_number DROP NOT NULL');

@@ -80,6 +80,7 @@ const PARTS: Record<keyof Data, (role: string) => string | null> = {
   notices: () => '/announcements', edits: r => (['super_admin', 'system_hr', 'applicant'].includes(r) ? '/resubmit-requests' : null),
   blacklist: r => (canOpen(r, 'blacklisted') ? '/guards/blacklisted' : null), alerts: r => (['super_admin', 'system_hr'].includes(r) ? '/admin/alerts/high-incidents' : null),
 };
+const PART_NAMES: Record<keyof Data, string> = { guards: 'guards', sites: 'sites', profiles: 'staff', companies: 'companies', records: 'incidents', codes: 'points policy', leave: 'leave requests', attendance: 'check-ins', notices: 'announcements', edits: 'edit requests', blacklist: 'blacklist', alerts: 'incident alerts' };
 
 const App: React.FC = () => {
   const [account, setAccount] = useState<Account | null>(savedAccount);
@@ -112,8 +113,8 @@ const App: React.FC = () => {
     const results = await Promise.all(parts.map(async k => { const p = PARTS[k](role); return [k, p ? await api.get<any[]>(p) : { data: [] }] as [keyof Data, ApiResponse<any[]>]; }));
     if (who.current !== id) return; // someone else signed in while this was loading
     setData(d => ({ ...d, ...Object.fromEntries(results.filter(([, r]) => r.data).map(([k, r]) => [k, r.data])) }));
-    const failed = results.find(([, r]) => r.error);
-    if (parts === ALL) { setLoadError(failed ? failed[1].error! : ''); setLoading(false); lastLoad.current = Date.now(); }
+    const failed = results.filter(([, r]) => r.error);
+    if (parts === ALL) { setLoadError(failed.length ? `Could not load ${failed.map(([k]) => PART_NAMES[k]).join(', ')}. ${failed[0][1].error}` : ''); setLoading(false); lastLoad.current = Date.now(); }
   }, [account?.id, role]);
 
   const signIn = useCallback((s: { token: string; file_token?: string; user: Account }) => {
