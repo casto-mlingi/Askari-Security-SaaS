@@ -3,6 +3,8 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import { Router } from 'express';
 import { fail, isUuid, one, q, route, text, tx } from './db.js';
+import { mailReady, mailTo } from './mail.js';
+import { sms, smsReady, toE164 } from './sms.js';
 
 let SECRET = null;
 /** Uses JWT_SECRET. Without one, makes a random secret once and keeps it in the database, never a value from the code. */
@@ -22,6 +24,8 @@ const bootstrapPassword = () => {
 };
 const sameText = (a, b) => { const h = s => crypto.createHash('sha256').update(String(s)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
 
+/** An older name for the same job. */
+const staffRole = r => { const s = String(r).toLowerCase(); return s === 'company_hr' ? 'hr_officer' : s; };
 export const PRIVILEGED = ['super_admin', 'system_hr'];
 export const isPrivileged = u => PRIVILEGED.includes(u.role);
 export const isSelfOnly = u => u.role === 'guard' || u.role === 'applicant';
@@ -43,7 +47,7 @@ async function currentAccount(claims) {
   } else {
     const p = await one(`SELECT COALESCE(p.full_name, u.full_name) AS full_name, COALESCE(u.role, p.role) AS role, COALESCE(p.company_id, u.company_id) AS company_id, COALESCE(p.is_active, true) AS is_active, c.is_active AS company_active
       FROM (SELECT $1::uuid AS id) x LEFT JOIN profiles p ON p.id = x.id LEFT JOIN users u ON u.id = x.id LEFT JOIN companies c ON c.id = COALESCE(p.company_id, u.company_id) WHERE p.id IS NOT NULL OR u.id IS NOT NULL`, [claims.sub]);
-    if (p && p.is_active !== false && p.company_active !== false) a = { full_name: p.full_name, role: String(p.role).toLowerCase(), company_id: p.company_id };
+    if (p && p.is_active !== false && p.company_active !== false) a = { full_name: p.full_name, role: staffRole(p.role), company_id: p.company_id };
   }
   if (accounts.size > 5000) accounts.clear();
   accounts.set(claims.sub, { at: Date.now(), account: a });
@@ -117,7 +121,7 @@ auth.post('/auth/login', route(async req => {
     const company_id = profile?.company_id || user?.company_id || null;
     if (company_id && (await one('SELECT is_active FROM companies WHERE id = $1', [company_id]))?.is_active === false) fail(403, 'Your company\'s access is suspended. Contact AMINI.', 'company_suspended');
     attempts.delete(key);
-    return session({ id: profile?.id || user.id, email, role: String(user?.role || profile.role).toLowerCase(), full_name: profile?.full_name || user?.full_name, company_id });
+    return session({ id: profile?.id || user.id, email, role: staffRole(user?.role || profile.role), full_name: profile?.full_name || user?.full_name, company_id });
   }
 
   const g = await one('SELECT id, email, full_name, status, company_id, password_hash, dossier_data FROM guards WHERE lower(email) = $1 ORDER BY (company_id IS NOT NULL) DESC, created_at DESC LIMIT 1', [email]);
@@ -164,6 +168,43 @@ export async function setPassword(id, password, isGuard) {
   if (isGuard) await q("UPDATE guards SET password_hash = $1, dossier_data = COALESCE(dossier_data, '{}'::jsonb) - 'password_hash' WHERE id = $2", [hash, id]);
   else await tx(async t => { await t.q('UPDATE profiles SET password_hash = $1, updated_at = now() WHERE id = $2', [hash, id]); await t.q('UPDATE users SET password = $1 WHERE id = $2', [hash, id]); });
 }
+
+// ---- Forgotten password ----
+const asked = new Map();
+auth.post('/auth/forgot', route(async req => {
+  const email = String(req.body?.email || '').toLowerCase().trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) fail(400, 'Enter the email you sign in with.');
+  const recent = k => (asked.get(k) || []).filter(t => Date.now() - t < 3600000);
+  if (recent(email).length >= 4 || recent(req.ip).length >= 30) fail(429, 'Too many requests. Wait an hour and try again.', 'too_many_attempts');
+  for (const k of [email, req.ip]) asked.set(k, [...recent(k), Date.now()]);
+  if (asked.size > 5000) asked.clear();
+  const a = await one(`SELECT p.id, p.full_name, p.phone, p.company_id, false AS guard FROM profiles p WHERE lower(p.email) = $1 AND p.is_active IS NOT FALSE
+    UNION ALL SELECT g.id, g.full_name, g.phone, g.company_id, true FROM guards g WHERE lower(g.email) = $1 AND g.status <> 'blacklisted' LIMIT 1`, [email]);
+  const byCode = smsReady || mailReady;
+  if (a) {
+    if ((smsReady && toE164(a.phone)) || mailReady) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), words = `AMINI: ${code} is your code to set a new password. It works for 15 minutes. Never share it.`;
+      await q('UPDATE password_codes SET used_at = now() WHERE account_id = $1 AND used_at IS NULL', [a.id]);
+      await q('INSERT INTO password_codes (account_id, is_guard, code_hash) VALUES ($1,$2,$3)', [a.id, a.guard, await bcrypt.hash(code, 8)]);
+      if (smsReady && toE164(a.phone)) sms(a.phone, words); else mailTo(email, 'Your AMINI code', words);
+    } else if (!(await one("SELECT 1 AS x FROM field_alerts WHERE kind = 'password_help' AND status = 'open' AND detail LIKE $1", [`%${email}%`]))) {
+      await q("INSERT INTO field_alerts (company_id, guard_id, from_name, phone, kind, detail) VALUES ($1,$2,$3,$4,'password_help',$5)", [a.company_id, a.guard ? a.id : null, a.full_name, a.phone, `Forgot the password for ${email}. Set a new one in Personnel.`]);
+    }
+  }
+  // The same answer whether or not the account exists, so nobody can fish for emails.
+  return { ok: true, by_code: byCode };
+}));
+auth.post('/auth/reset', route(async req => {
+  const email = String(req.body?.email || '').toLowerCase().trim(), code = String(req.body?.code || '').replace(/\D/g, '');
+  const next = checkNewPassword(req.body?.new_password), wrong = () => fail(400, 'That code is wrong or has run out. Ask for a new one.', 'bad_code');
+  const c = await one(`UPDATE password_codes SET tries = tries + 1 WHERE id = (SELECT c.id FROM password_codes c WHERE c.used_at IS NULL AND c.created_at > now() - interval '15 minutes' AND c.tries < 5
+    AND c.account_id IN (SELECT id FROM profiles WHERE lower(email) = $1 UNION SELECT id FROM guards WHERE lower(email) = $1) ORDER BY c.created_at DESC LIMIT 1) RETURNING *`, [email]);
+  if (!c || !(await bcrypt.compare(code, c.code_hash))) wrong();
+  if (!(await one('UPDATE password_codes SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id', [c.id]))) wrong();
+  await setPassword(c.account_id, next, c.is_guard);
+  for (const k of [...attempts.keys()]) if (k.startsWith(`${email}|`)) attempts.delete(k);
+  return { ok: true };
+}));
 
 /** USSD PINs are 4 to 6 digits, and not one of the first few anyone would try. */
 export const weakPin = p => /^(\d)\1+$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p);

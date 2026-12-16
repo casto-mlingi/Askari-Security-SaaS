@@ -9,6 +9,7 @@ import { requireAuth } from './auth.js';
 export const ai = Router();
 const env = (...names) => names.map(n => process.env[n]).find(Boolean);
 const KEY = env('OPENROUTER_API_KEY', 'VITE_OPENROUTER_API_KEY', 'VITE_GEMINI_API_KEY');
+export const aiReady = !!KEY;
 const BASE = env('AI_BASE_URL', 'VITE_GEMINI_API_BASE_URL') || 'https://openrouter.ai/api/v1';
 const MODELS = [...new Set([env('ACTIVE_MODEL', 'VITE_ACTIVE_MODEL') || 'openrouter/auto', 'openrouter/auto'])];
 const used = new Map();

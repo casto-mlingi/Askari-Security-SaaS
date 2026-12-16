@@ -8,7 +8,11 @@ company.use(requireAuth);
 const email = v => { const e = String(v || '').toLowerCase().trim(); return /^\S+@\S+\.\S+$/.test(e) ? e : fail(400, 'Enter a valid email.'); };
 
 // ---- Companies ----
-company.get('/companies', route(async req => (isPrivileged(req.user) ? q('SELECT * FROM companies ORDER BY created_at DESC') : req.user.company_id ? q('SELECT * FROM companies WHERE id = $1', [req.user.company_id]) : [])));
+company.get('/companies', route(async req => {
+  if (isPrivileged(req.user)) return q('SELECT * FROM companies ORDER BY created_at DESC');
+  // Bank details and pay rules stay on the finance pages.
+  return req.user.company_id ? q(`SELECT ${isSelfOnly(req.user) ? 'id, name, is_active' : 'id, name, slug, contact_email, is_active, plan, max_guards, paid_until, created_at, updated_at'} FROM companies WHERE id = $1`, [req.user.company_id]) : [];
+}));
 company.post('/companies', allow('super_admin'), route(async (req, res) => {
   const name = text(req.body?.name, 120) || fail(400, 'Enter the company name.');
   const slug = String(req.body?.slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -28,11 +32,17 @@ company.patch('/companies/:id', allow('super_admin'), route(async req => {
   return c;
 }));
 
+/** Stops hiring past the number of guards in the company's plan. No limit set means no limit. */
+export async function roomForGuard(t, company_id) {
+  const c = company_id && await t.one("SELECT c.max_guards, (SELECT COUNT(*)::int FROM guards g WHERE g.company_id = c.id AND g.status = 'active') AS n FROM companies c WHERE c.id = $1 FOR UPDATE", [company_id]);
+  if (c && c.max_guards != null && c.n >= c.max_guards) fail(409, `Your plan covers ${c.max_guards} active guards. Ask AMINI for a bigger plan.`, 'plan_limit');
+}
+
 // ---- Staff ----
 const STAFF_COLUMNS = 'id, full_name, role, email, company_id, avatar_url, current_site_id, phone, is_active, created_at, updated_at';
 const MAY_CREATE = {
-  super_admin: ['system_hr', 'company_admin', 'hr_officer', 'procurement', 'supervisor', 'control_room', 'reg_officer'],
-  company_admin: ['hr_officer', 'control_room', 'procurement', 'supervisor', 'reg_officer'],
+  super_admin: ['system_hr', 'company_admin', 'hr_officer', 'procurement', 'supervisor', 'control_room', 'reg_officer', 'finance'],
+  company_admin: ['hr_officer', 'control_room', 'procurement', 'supervisor', 'reg_officer', 'finance'],
   hr_officer: ['control_room', 'procurement', 'supervisor', 'reg_officer'],
 };
 company.get('/profiles', route(async req => {
@@ -70,8 +80,11 @@ async function staffMember(req) {
 company.patch('/profiles/:id', allow('super_admin', 'company_admin', 'hr_officer'), route(async req => {
   const p = await staffMember(req), b = req.body || {};
   const role = b.role && b.role !== p.role ? ((MAY_CREATE[req.user.role] || []).includes(b.role) && b.role !== 'system_hr' && p.role !== 'system_hr' ? b.role : fail(403, 'You cannot give this role.', 'forbidden')) : null;
+  // Someone with no company can be given one. Moving between companies stays off: their records belong to the first.
+  const joins = req.user.role === 'super_admin' && !p.company_id && p.role !== 'system_hr' && isUuid(b.company_id) ? (await one('SELECT id FROM companies WHERE id = $1', [b.company_id]))?.id || fail(400, 'Choose a company.') : null;
   const row = await tx(async t => {
-    await t.q('UPDATE users SET full_name = COALESCE($2, full_name), role = COALESCE($3, role) WHERE id = $1', [p.id, text(b.full_name, 120), role]);
+    await t.q('UPDATE users SET full_name = COALESCE($2, full_name), role = COALESCE($3, role), company_id = COALESCE($4, company_id) WHERE id = $1', [p.id, text(b.full_name, 120), role, joins]);
+    if (joins) await t.q('UPDATE profiles SET company_id = $2 WHERE id = $1', [p.id, joins]);
     return t.one(`UPDATE profiles SET full_name = COALESCE($2, full_name), role = COALESCE($3, role), phone = COALESCE($4, phone), updated_at = now() WHERE id = $1 RETURNING ${STAFF_COLUMNS}`, [p.id, text(b.full_name, 120), role, text(b.phone, 30)]);
   });
   forgetAccount(p.id);

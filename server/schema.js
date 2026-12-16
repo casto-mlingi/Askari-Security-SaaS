@@ -29,11 +29,20 @@ inventory_custody(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid
 site_posts(site_id uuid NOT NULL REFERENCES sites(id) ON DELETE CASCADE, shift_type text NOT NULL, guards_needed int NOT NULL DEFAULT 0, starts_at text NOT NULL, PRIMARY KEY (site_id, shift_type))
 field_alerts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, site_id uuid, guard_id uuid, from_name text, phone text, kind text NOT NULL, detail text, channel text DEFAULT 'app', status text NOT NULL DEFAULT 'open', handled_by uuid, handled_name text, note text, handled_at timestamptz, created_at timestamptz DEFAULT now())
 activity_log(id bigserial PRIMARY KEY, company_id uuid, actor_id uuid, actor_name text, action text NOT NULL, entity text, entity_id text, detail text, created_at timestamptz DEFAULT now())
+employments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), guard_id uuid NOT NULL REFERENCES guards(id) ON DELETE CASCADE, company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE, started_on date NOT NULL, ended_on date, salary numeric, created_at timestamptz DEFAULT now())
+clients(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE, name text NOT NULL, contact_name text, phone text, email text, address text, tin text, vrn text, is_active boolean DEFAULT true, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())
+invoices(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE, client_id uuid NOT NULL REFERENCES clients(id) ON DELETE RESTRICT, number text NOT NULL, month text, issue_date date NOT NULL, due_date date NOT NULL, lines jsonb NOT NULL DEFAULT '[]', vat_rate numeric NOT NULL DEFAULT 0, subtotal numeric NOT NULL DEFAULT 0, vat numeric NOT NULL DEFAULT 0, total numeric NOT NULL DEFAULT 0, paid numeric NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'draft', notes text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())
+invoice_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL REFERENCES invoices(id) ON DELETE CASCADE, amount numeric NOT NULL, paid_on date NOT NULL, method text, reference text, recorded_by text, created_at timestamptz DEFAULT now())
+payroll_runs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE, month text NOT NULL, status text NOT NULL DEFAULT 'draft', rules jsonb NOT NULL, approved_by text, approved_at timestamptz, paid_on date, created_at timestamptz DEFAULT now())
+payslips(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE, guard_id uuid REFERENCES guards(id) ON DELETE SET NULL, name text NOT NULL, job text, nssf_number text, bank_account text, salary numeric NOT NULL DEFAULT 0, days_in_month int NOT NULL DEFAULT 30, days_employed int NOT NULL DEFAULT 30, days_worked int NOT NULL DEFAULT 0, days_absent int NOT NULL DEFAULT 0, additions numeric NOT NULL DEFAULT 0, deductions numeric NOT NULL DEFAULT 0, charges jsonb NOT NULL DEFAULT '[]', note text, basic numeric NOT NULL DEFAULT 0, absence numeric NOT NULL DEFAULT 0, gross numeric NOT NULL DEFAULT 0, nssf numeric NOT NULL DEFAULT 0, paye numeric NOT NULL DEFAULT 0, equipment numeric NOT NULL DEFAULT 0, net numeric NOT NULL DEFAULT 0)
+company_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE, amount numeric NOT NULL, months int NOT NULL, paid_on date NOT NULL, paid_until date NOT NULL, reference text, recorded_by text, created_at timestamptz DEFAULT now())
+password_codes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, is_guard boolean NOT NULL, code_hash text NOT NULL, tries int NOT NULL DEFAULT 0, used_at timestamptz, created_at timestamptz DEFAULT now())
 system_settings(key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz DEFAULT now())`.trim().split('\n');
 
 const COLUMNS = {
   profiles: 'avatar_url text, current_site_id uuid, phone text, is_active boolean DEFAULT true, ussd_pin text, ussd_lang text, pin_fails int DEFAULT 0, pin_locked_until timestamptz',
-  sites: 'check_in_code text',
+  companies: 'address text, phone text, tin text, vrn text, bank_details text, charges_vat boolean DEFAULT false, pay_rules jsonb, plan text, max_guards int, monthly_fee numeric, paid_until date',
+  sites: 'check_in_code text, client_id uuid, rate_per_guard numeric',
   guards: `ussd_pin text, ussd_lang text, pin_fails int DEFAULT 0, pin_locked_until timestamptz, email text, username text, password_hash text, phone text, dob text, gender text, status text DEFAULT 'draft', profile_score numeric DEFAULT 0, readiness_score int DEFAULT 0,
     current_site_id uuid, assigned_supervisor_id uuid, agreed_salary numeric, contract_start_date text, contract_end_date text, has_signed_contract boolean DEFAULT false, employment_contract_url text,
     current_shift text, leave_return_date text, consecutive_absences int DEFAULT 0, residence_lat double precision, residence_lng double precision, is_armed boolean DEFAULT false, weapon_qualification text,
@@ -48,7 +57,7 @@ const COLUMNS = {
   disciplinary_records: 'evidence_url text, severity text, title text, site_id uuid, reported_by uuid, reported_by_name text, is_site_report boolean DEFAULT false',
   attendance_logs: "checked_out_at timestamptz, method text DEFAULT 'gps'",
   leave_requests: 'decided_by uuid, decided_at timestamptz',
-  inventory_logs: 'item_name text, payment_status text, paid_at timestamptz',
+  inventory_logs: 'item_name text, payment_status text, paid_at timestamptz, amount_paid numeric DEFAULT 0',
   resubmit_requests: 'decided_by uuid, decided_at timestamptz',
 };
 
@@ -58,22 +67,27 @@ const INDEXES = [
   'disciplinary_records(guard_id, created_at DESC)', 'disciplinary_records(company_id, created_at DESC)', 'rosters(company_id, shift_date)', 'rosters(guard_id, shift_date)',
   'attendance_logs(guard_id, checked_in_at DESC)', 'attendance_logs(checked_in_at DESC)', 'leave_requests(guard_id)', 'announcements(company_id, created_at DESC)',
   'resubmit_requests(guard_id)', 'interview_logs(company_id, created_at DESC)', 'inventory_items(company_id)', 'inventory_logs(company_id, created_at DESC)', 'inventory_custody(company_id)', 'inventory_custody(guard_id)',
-  'field_alerts(company_id, status, created_at DESC)', 'guards(right(phone, 9))', 'profiles(right(phone, 9))', 'activity_log(company_id, created_at DESC)', 'activity_log(created_at DESC)',
+  'field_alerts(company_id, status, created_at DESC)', 'guards(right(phone, 9))', 'profiles(right(phone, 9))', 'activity_log(company_id, created_at DESC)', 'activity_log(created_at DESC)', 'employments(company_id, started_on)', 'employments(guard_id)', 'clients(company_id)', 'invoices(company_id, issue_date DESC)', 'invoices(client_id)', 'invoice_payments(invoice_id)', 'payslips(run_id)', 'payslips(guard_id)', 'company_payments(company_id)', 'sites(client_id)', 'password_codes(account_id, created_at DESC)',
 ];
 
-const ROLES = "'super_admin','system_hr','company_admin','company_hr','supervisor','reg_officer','guard','hr_officer','procurement','applicant','control_room'";
+const ROLES = "'super_admin','system_hr','company_admin','company_hr','supervisor','reg_officer','guard','hr_officer','procurement','applicant','control_room','finance'";
 
 /** Splits "a int, b numeric(1,2)" on top-level commas only. */
 const splitColumns = s => s.replace(/\s+/g, ' ').split(/,(?![^(]*\))/).map(x => x.trim()).filter(Boolean);
 
 /** Plain columns of a table above, so a table that already exists in an older form gets the ones it lacks. */
 const baseColumns = def => splitColumns(def.slice(def.indexOf('(') + 1, -1)).filter(c => !/^(id|key|PRIMARY|CONSTRAINT) /.test(c))
-  .map(c => c.replace(/ (PRIMARY KEY|NOT NULL|UNIQUE|CONSTRAINT \w+|REFERENCES \w+\(\w+\)( ON DELETE (CASCADE|SET NULL))?)/g, ''));
+  .map(c => c.replace(/ (PRIMARY KEY|NOT NULL|UNIQUE|CONSTRAINT \w+|REFERENCES \w+\(\w+\)( ON DELETE (CASCADE|SET NULL|RESTRICT))?)/g, ''));
+
+/** What this database refused at the last start. Shown on the System page. */
+export const refused = [];
 
 export async function ensureSchema() {
   let skipped = 0;
-  const step = async (label, sql) => { try { await q(sql); } catch (e) { skipped++; console.warn(`[schema] skipped ${label}: ${e.message}`); } };
+  const step = async (label, sql) => { try { await q(sql); } catch (e) { skipped++; refused.push({ step: label, reason: e.message }); console.warn(`[schema] skipped ${label}: ${e.message}`); } };
 
+  // The database can take longer to start than this server. Wait, rather than skip every step.
+  for (let i = 1; ; i++) { try { await q('SELECT 1'); break; } catch (e) { if (i >= 20) throw new Error(`The database did not answer: ${e.message}`); console.warn(`[schema] waiting for the database: ${e.message}`); await new Promise(r => setTimeout(r, 3000)); } }
   await step('pgcrypto', 'CREATE EXTENSION IF NOT EXISTS pgcrypto');
   for (const t of TABLES) await step(t.split('(')[0], `CREATE TABLE IF NOT EXISTS ${t}`);
   for (const t of TABLES) {
@@ -114,6 +128,44 @@ export async function ensureSchema() {
   // The first version of this table kept a policy's name in "description" and had no "label".
   await step('policy descriptions', 'ALTER TABLE disciplinary_codes ALTER COLUMN description DROP NOT NULL');
   await step('policy names', "UPDATE disciplinary_codes SET label = COALESCE(NULLIF(left(description, 150), ''), code) WHERE label IS NULL");
+  // These two rules keep linked records in step however a guard or site is changed: by a person, by USSD, or by a score.
+  await step('employment function', `
+    CREATE OR REPLACE FUNCTION amini_guard_sync() RETURNS trigger AS $$
+    DECLARE was boolean := TG_OP = 'UPDATE' AND OLD.status = 'active' AND OLD.company_id IS NOT NULL; is_now boolean := NEW.status = 'active' AND NEW.company_id IS NOT NULL; today date := (now() AT TIME ZONE 'Africa/Dar_es_Salaam')::date; starts date;
+    BEGIN
+      IF was AND (NOT is_now OR NEW.company_id <> OLD.company_id) THEN
+        UPDATE employments SET ended_on = GREATEST(today, started_on), salary = COALESCE(OLD.agreed_salary, salary) WHERE guard_id = NEW.id AND ended_on IS NULL;
+        DELETE FROM rosters WHERE guard_id = NEW.id AND shift_date > today;
+        UPDATE leave_requests SET status = 'rejected', decided_at = now(), updated_at = now() WHERE guard_id = NEW.id AND status = 'pending';
+      END IF;
+      IF is_now THEN
+        IF NOT EXISTS (SELECT 1 FROM employments WHERE guard_id = NEW.id AND ended_on IS NULL) THEN
+          BEGIN starts := NULLIF(left(NEW.contract_start_date::text, 10), '')::date; EXCEPTION WHEN others THEN starts := NULL; END;
+          INSERT INTO employments (guard_id, company_id, started_on, salary) VALUES (NEW.id, NEW.company_id, COALESCE(starts, today), NEW.agreed_salary);
+        ELSIF TG_OP = 'UPDATE' AND NEW.agreed_salary IS DISTINCT FROM OLD.agreed_salary THEN
+          UPDATE employments SET salary = NEW.agreed_salary WHERE guard_id = NEW.id AND ended_on IS NULL;
+        END IF;
+      END IF;
+      RETURN NULL;
+    END; $$ LANGUAGE plpgsql`);
+  await step('employment trigger', 'DROP TRIGGER IF EXISTS amini_guard_sync ON guards');
+  await step('employment trigger', 'CREATE TRIGGER amini_guard_sync AFTER INSERT OR UPDATE OF status, company_id, agreed_salary ON guards FOR EACH ROW EXECUTE PROCEDURE amini_guard_sync()');
+  await step('supervisor function', `
+    CREATE OR REPLACE FUNCTION amini_site_sync() RETURNS trigger AS $$
+    BEGIN
+      UPDATE guards SET assigned_supervisor_id = NEW.supervisor_id WHERE current_site_id = NEW.id AND assigned_supervisor_id IS DISTINCT FROM NEW.supervisor_id;
+      RETURN NULL;
+    END; $$ LANGUAGE plpgsql`);
+  await step('supervisor trigger', 'DROP TRIGGER IF EXISTS amini_site_sync ON sites');
+  await step('supervisor trigger', 'CREATE TRIGGER amini_site_sync AFTER UPDATE OF supervisor_id ON sites FOR EACH ROW WHEN (OLD.supervisor_id IS DISTINCT FROM NEW.supervisor_id) EXECUTE PROCEDURE amini_site_sync()');
+  // Guards hired before employment periods were kept. Adds one for each and touches nothing else.
+  await step('employment periods', `INSERT INTO employments (guard_id, company_id, started_on, salary)
+    SELECT g.id, g.company_id, LEAST(COALESCE(CASE WHEN g.contract_start_date::text ~ '^\\d{4}-\\d{2}-\\d{2}' THEN left(g.contract_start_date::text, 10)::date END, g.hired_at::date, g.created_at::date, CURRENT_DATE), CURRENT_DATE), g.agreed_salary
+    FROM guards g JOIN companies c ON c.id = g.company_id WHERE g.status = 'active' AND NOT EXISTS (SELECT 1 FROM employments e WHERE e.guard_id = g.id AND e.ended_on IS NULL)`);
+  await step('one invoice number each', 'CREATE UNIQUE INDEX IF NOT EXISTS ux_invoice_number ON invoices(company_id, number)');
+  await step('one invoice a month', "CREATE UNIQUE INDEX IF NOT EXISTS ux_invoice_month ON invoices(client_id, month) WHERE status <> 'void' AND month IS NOT NULL");
+  await step('one payroll a month', 'CREATE UNIQUE INDEX IF NOT EXISTS ux_payroll_month ON payroll_runs(company_id, month)');
+
   await step('standard policies', `INSERT INTO disciplinary_codes (code, label, description, points) SELECT code, label, label, points FROM (VALUES ('AWOL','Absence without leave',25),('LATE','Late for duty',5),('UNIFORM','Improper uniform',5),('SLEEP','Sleeping on duty',40),('THEFT','Theft or misconduct',100),('OTHER_REPORT','Other report',0)) v(code, label, points) WHERE NOT EXISTS (SELECT 1 FROM disciplinary_codes d WHERE d.code = v.code) ON CONFLICT DO NOTHING`);
   await step('site check-in codes', "UPDATE sites SET check_in_code = lpad((1000 + floor(random() * 9000))::int::text, 4, '0') WHERE check_in_code IS NULL");
   // Older stock deliveries were only logged. Give each one an item row so it can be issued.

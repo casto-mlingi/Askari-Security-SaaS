@@ -205,6 +205,7 @@ async function once(key, fn) {
   return reply;
 }
 
+export const ussdReady = (process.env.USSD_KEY || '').length >= 16;
 ussd.post('/ussd/simulate', requireAuth, allow('super_admin', 'company_admin', 'hr_officer', 'control_room'), route(async req => {
   const reply = await answer({ phone: req.body?.phone, text: req.body?.text, companyId: companyFor(req, req.body?.company_id) });
   return { more: reply.startsWith('CON'), message: reply.slice(4) };

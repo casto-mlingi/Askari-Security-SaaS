@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { fail, isUuid, one, q, route, text, tx, uuidOrNull } from "./db.js";
+import { roomForGuard } from './company.js';
 import { allow, companyFor, emailTaken, forgetAccount, isPrivileged, isSelfOnly, record, requireAuth, setPassword, hashPin } from './auth.js';
 
 export const guards = Router();
@@ -293,7 +294,8 @@ guards.patch('/guards/:id', route(async req => {
   } else if (u.role === 'supervisor') {
     fields = pick(b, ['current_shift']);
     if (!Object.keys(fields).length) fail(403, 'Your role cannot edit guards.', 'forbidden');
-  } else {
+  } else if (!isSelfOnly(u)) fail(403, 'Your role cannot edit guards.', 'forbidden');
+  else {
     const editable = g.status === 'draft' || g.status === 'improvement_required' || g.dossier_data?.allow_edit;
     fields = pick(b, editable ? PERSONAL : ['phone', 'physical_address', 'emergency_contact', 'emergency_contact_name', 'emergency_contact_phone', 'passport_photo_url']);
     if (editable && ['submitted_application', 'pending_approval'].includes(status)) fields.status = 'pending_approval';
@@ -313,6 +315,7 @@ guards.patch('/guards/:id', route(async req => {
   }
   const guard = await tx(async t => {
     if (fields.nida_number) await checkDuplicate(t, fields.nida_number, g.id);
+    if (fields.status === 'active' && g.status !== 'active') await roomForGuard(t, company);
     const row = await update(t, g.id, fields, isSelfOnly(u) ? {} : safeDossier(b.dossier_data), where);
     if (!row) fail(409, 'Another company has just taken this guard.', 'conflict');
     if (['education_records', 'education_history', 'guarantors', 'work_history', 'next_of_kin_name', 'kin_name'].some(k => k in b) && (same || isPrivileged(u) || isSelfOnly(u))) await saveLists(t, g.id, b);

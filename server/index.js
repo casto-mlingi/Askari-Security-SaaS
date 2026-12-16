@@ -17,6 +17,8 @@ import { inventory } from './inventory.js';
 import { ai } from './ai.js';
 import { control } from './control.js';
 import { ussd } from './ussd.js';
+import { finance } from './finance.js';
+import { sync, watchChanges } from './sync.js';
 import { sendMail } from './mail.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,7 +69,7 @@ app.post('/api/upload', requireAuth, upload, route(async req => {
   return { key: req.file.filename, url: `${PUBLIC_URL}/uploads/${req.file.filename}` };
 }));
 
-app.use('/api', ussd, auth, ai, guards, company, field, control, inventory);
+app.use('/api', watchChanges, ussd, auth, ai, guards, company, field, control, inventory, finance, sync);
 
 app.use((req, res) => res.status(404).json({ error: 'not_found', message: 'Not found.' }));
 app.use((err, req, res, _next) => {
