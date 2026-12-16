@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Announcement, Company } from '../types';
 import { ConfirmModal, formatDate, Modal, PageHeader } from './ui';
-import { FilterBar, FilteredList, useDataFilter } from './ui/filters';
+import { exportCsv, FilterBar, FilteredList, useDataFilter } from './ui/filters';
 
-const CAN_POST = ['super_admin', 'system_hr', 'company_admin', 'hr_officer', 'control_room'];
+const CAN_POST = ['super_admin', 'system_hr', 'company_admin', 'hr_officer', 'operations_manager', 'control_room'];
 
 const Notices: React.FC<{ notices: Announcement[]; companies: Company[]; role: string; onPost: (title: string, content: string, company?: string) => Promise<boolean>; onDelete: (id: string) => void }> = ({ notices, companies, role, onPost, onDelete }) => {
   const [writing, setWriting] = useState(false);
@@ -17,7 +17,7 @@ const Notices: React.FC<{ notices: Announcement[]; companies: Company[]; role: s
   return (
     <div className="space-y-5">
       <PageHeader title="Notices" description="Guards read these in the app and by USSD.">{canPost && <button type="button" className="btn btn-primary" onClick={() => setWriting(true)}><Plus className="w-4 h-4" />Write a notice</button>}</PageHeader>
-      <FilterBar f={f} placeholder="Search notices" />
+      <FilterBar f={f} placeholder="Search notices" onExport={() => exportCsv('notices', ['Title', 'Posted', 'By', 'Sent to', 'Notice'], f.filtered.map(a => [a.title, formatDate(a.created_at), a.author_name, to(a), a.content]))} />
       <FilteredList f={f} noun="notices" emptyTitle="No notices yet" emptyHint={canPost ? 'Write the first one for your guards and staff.' : 'Notices from the office appear here.'}>
         <ul className="panel divide-y divide-slate-200">{f.rows.map(a => <li key={a.id} className="p-4 sm:p-5">
           <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg">{a.title}</h2><p className="text-[15px] text-slate-600">{formatDate(a.created_at)}{a.author_name ? `, ${a.author_name}` : ''}, to {to(a)}</p></div>{canPost && (all || a.company_id) && <button type="button" className="btn btn-ghost btn-sm text-red-700!" onClick={() => setRemoving(a)}>Delete</button>}</div>

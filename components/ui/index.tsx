@@ -39,7 +39,7 @@ const TONES: Record<Tone, string> = {
   neutral: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 /** Roles whose everyday name is not their stored name. */
-const ROLE_NAMES: Record<string, string> = { finance: 'Accountant', procurement: 'Storekeeper', reg_officer: 'Registration officer', hr_officer: 'HR officer', system_hr: 'System HR' };
+const ROLE_NAMES: Record<string, string> = { finance: 'Accountant', procurement: 'Storekeeper', reg_officer: 'Registration officer', hr_officer: 'HR officer', system_hr: 'System HR', operations_manager: 'Operations manager' };
 export const roleName = (role?: string | null) => ROLE_NAMES[String(role || '').toLowerCase()] || humanize(role);
 
 const STATUS: Record<string, [string, Tone]> = {
@@ -48,6 +48,8 @@ const STATUS: Record<string, [string, Tone]> = {
   submitted_application: ['Submitted', 'info'], pending_approval: ['Pending approval', 'warn'], improvement_required: ['Changes needed', 'warn'],
   marketplace: ['Marketplace', 'info'], interviewing: ['Interviewing', 'warn'], pending: ['Pending', 'warn'], on_leave: ['On leave', 'warn'],
   blacklisted: ['Blacklisted', 'bad'], failed: ['Failed', 'bad'], rejected: ['Rejected', 'bad'], absent: ['Absent', 'bad'], unpaid: ['Unpaid', 'bad'],
+  new: ['New', 'bad'], checked: ['Checked on site', 'warn'], confirmed: ['Confirmed', 'good'], not_confirmed: ['Not confirmed', 'neutral'], closed: ['Closed', 'neutral'],
+  done: ['Done', 'good'], part: ['Not finished', 'warn'], missed: ['Missed', 'bad'], open: ['Running', 'info'], answered: ['Answered', 'good'], expired: ['No answer', 'bad'], waiting: ['Waiting', 'warn'],
   critical: ['Critical', 'bad'], high: ['High', 'bad'], medium: ['Medium', 'warn'], low: ['Low', 'neutral'],
 };
 export const statusLabel = (status?: string | null) => STATUS[String(status || '').toLowerCase()]?.[0] || humanize(status) || 'Unknown';
@@ -65,7 +67,7 @@ export const PageHeader: React.FC<{ title: string; description?: string; childre
       <h1 className="text-[1.75rem] text-slate-900">{title}</h1>
       {description && <p className="text-[15px] text-slate-600 mt-0.5 max-w-prose">{description}</p>}
     </div>
-    {children && <div className="flex flex-wrap items-center gap-2 shrink-0">{children}</div>}
+    {children && <div className="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end sm:max-w-[70%] lg:max-w-[78%]">{children}</div>}
   </div>
 );
 
@@ -119,7 +121,7 @@ export const ScoreBar: React.FC<{ value?: number | null }> = ({ value }) => {
       <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
         <div className={cx('h-full rounded-full', v >= 80 ? 'bg-emerald-600' : v >= 50 ? 'bg-amber-500' : 'bg-red-600')} style={{ width: `${v}%` }} />
       </div>
-      <span className="w-9 text-right tabular-nums font-medium text-slate-800">{v}%</span>
+      <span className="w-11 text-right tabular-nums font-medium text-slate-800">{v}%</span>
     </div>
   );
 };
@@ -154,7 +156,7 @@ export const Modal: React.FC<{ title: string; description?: string; onClose: () 
     return () => { document.removeEventListener('keydown', onKey); openModals.splice(openModals.indexOf(me), 1); previous?.focus?.(); };
   }, []);
   return (
-    <div className="fixed inset-0 z-[1200] bg-slate-950/50 flex items-end sm:items-center justify-center sm:p-6" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 m-0! z-[1200] bg-slate-950/50 flex items-end sm:items-center justify-center sm:p-6" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
         className={cx('sheet-in bg-white w-full max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-2xl outline-none', size === 'sm' && 'sm:max-w-lg', size === 'md' && 'sm:max-w-2xl', size === 'lg' && 'sm:max-w-5xl')}>
         <div className="flex items-start justify-between gap-4 px-5 pt-4 pb-3 border-b border-slate-200">
@@ -200,3 +202,12 @@ export const ReasonModal: React.FC<{ title: string; body?: string; label?: strin
 export const formatTime = (value?: string | null) => (value ? new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 /** Today's date here, as 2026-12-15. */
 export const isoDay = (d: Date | number = Date.now()) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+
+/** Runs `fn` when someone else changes one of these lists. The app hears about changes within 20 seconds. */
+export function useLive(keys: string[], fn: () => void) {
+  const ref = useRef(fn); ref.current = fn;
+  useEffect(() => { const on = (e: Event) => { if ((e as CustomEvent<string[]>).detail.some(k => keys.includes(k))) ref.current(); }; window.addEventListener('amini:changed', on); return () => window.removeEventListener('amini:changed', on); }, [keys.join()]);
+}
+export const dateTime = (v?: string | null) => (v ? `${formatDate(v)}, ${formatTime(v)}` : '');
+/** "4 min ago", or the date once it is old. */
+export const ago = (v?: string | null) => { if (!v) return ''; const m = Math.round((Date.now() - Date.parse(v)) / 60000); return m < 1 ? 'now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : formatDate(v); };

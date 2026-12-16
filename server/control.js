@@ -63,6 +63,8 @@ control.get('/control/board', allow(...DESK, 'supervisor'), route(async req => {
   return b;
 }));
 
+control.get('/site-posts', allow(...DESK, 'system_hr', 'supervisor'), route(req => q('SELECT x.* FROM site_posts x JOIN sites s ON s.id = x.site_id WHERE ($1::uuid IS NULL OR s.company_id = $1)', [companyFor(req, req.query.company_id)])));
+
 /** How many guards each shift needs at a site. */
 control.put('/sites/:id/posts', allow('super_admin', 'company_admin', 'operations_manager', 'control_room'), route(async req => {
   const s = isUuid(req.params.id) ? await one('SELECT * FROM sites WHERE id = $1', [req.params.id]) : null;

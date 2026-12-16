@@ -1,23 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Phone, Plus, Settings2, Siren, WandSparkles } from 'lucide-react';
-import { Company } from '../types';
+import { ChevronLeft, ChevronRight, MessageSquare, Phone, Plus, Settings2, Siren, UsersRound, WandSparkles } from 'lucide-react';
+import { Company, DisciplinaryCode, Guard, Site } from '../types';
 import { api } from '../services/api';
 import { Badge, cx, EmptyState, formatDate, formatTime, isoDay, Modal, notify, PageHeader, ReasonModal, StatStrip, Tabs } from './ui';
 import { FilterBar, FilteredList, useDataFilter } from './ui/filters';
 import PickPerson, { PickOption } from './ui/PickPerson';
+import { locate } from '../utils/locate';
+import { exportCsv } from './ui/filters';
+import { fileUrl } from '../services/api';
+import { ChatKind } from './Chat';
+import ClientReports from './ClientReports';
+import DeployModal from './DeployModal';
+import { LEAVE_KIND, LeaveChecks } from './leave';
+import Patrols from './Patrols';
+import RulesModal from './RulesModal';
 
 type ShiftType = 'day' | 'swing' | 'night';
 type State = 'expected' | 'on_post' | 'finished' | 'late' | 'no_show' | 'absent' | 'on_leave';
 interface Person { roster_id: string; guard_id: string; name: string; phone?: string; site_id: string; shift: ShiftType; state: State; starts: string; is_cover: boolean; checked_in_at?: string | null; checked_out_at?: string | null; method?: string | null }
 interface Shift { type: ShiftType; needed: number; starts_at: string; hours: number; people: Person[]; working: number; on_post: number; gap: number; over: boolean }
-interface SiteRow { id: string; name: string; supervisor_id?: string; supervisor_name?: string; supervisor_phone?: string; check_in_code?: string; shifts: Shift[]; has_posts: boolean }
+interface SiteRow { id: string; name: string; supervisor_id?: string; supervisor_name?: string; supervisor_phone?: string; check_in_code?: string; shifts: Shift[]; has_posts: boolean; round?: { status: string; hit: number; points: number; starts_at: string } | null; client_reports?: number }
 interface Free { id: string; full_name: string; phone?: string; current_site_id?: string; site_name?: string; yesterday?: ShiftType; tomorrow?: ShiftType; shifts_in_week: number }
-interface Leave { id: string; guard_id: string; guard_name: string; phone?: string; site_name?: string; start_date: string; end_date: string; reason: string; shifts_affected: number }
-interface Alert { id: string; kind: 'emergency' | 'report' | 'cover_request' | 'outside_zone' | 'password_help'; from_name: string; phone?: string; site_id?: string; site_name?: string; detail: string; channel: string; status: 'open' | 'closed'; handled_name?: string; note?: string; created_at: string }
-interface Board { date: string; today: string; server_time: string; sms_ready: boolean; sites: SiteRow[]; free: Free[]; leave: Leave[]; alerts: Alert[] }
+interface Leave { id: string; guard_id: string; guard_name: string; phone?: string; site_name?: string; start_date: string; end_date: string; reason: string; shifts_affected: number; category?: string; level?: 'critical' | 'normal'; checks?: Array<{ ok: boolean; text: string }>; evidence_url?: string }
+interface Alert { id: string; kind: 'emergency' | 'report' | 'cover_request' | 'outside_zone' | 'password_help' | 'leave_auto' | 'leave_critical' | 'no_answer' | 'patrol_missed' | 'client_report'; guard_id?: string; from_name: string; phone?: string; site_id?: string; site_name?: string; detail: string; channel: string; status: 'open' | 'closed'; handled_name?: string; note?: string; created_at: string }
+interface Board { date: string; today: string; server_time: string; sms_ready: boolean; sites: SiteRow[]; free: Free[]; leave: Leave[]; alerts: Alert[]; client_reports?: number }
 interface Slot { site: { id: string; name: string }; shift: ShiftType; date: string }
 
-const SHIFT_NAME: Record<ShiftType, string> = { day: 'Day', swing: 'Swing', night: 'Night' };
+const SHIFT_NAME: Record<ShiftType, string> = { day: 'Day', swing: 'Evening', night: 'Night' };
 const STATE: Record<State, { label: string; look: string }> = {
   on_post: { label: 'On post', look: 'bg-primary border-primary text-white' },
   finished: { label: 'Finished', look: 'bg-blue-50 border-blue-200 text-primary-dark' },
@@ -27,8 +36,9 @@ const STATE: Record<State, { label: string; look: string }> = {
   absent: { label: 'Absent', look: 'bg-red-700 border-red-700 text-white' },
   on_leave: { label: 'On leave', look: 'bg-slate-100 border-slate-300 text-slate-600 line-through' },
 };
-const KIND: Record<Alert['kind'], string> = { emergency: 'Emergency', report: 'Site report', cover_request: 'Needs a guard', outside_zone: 'Outside the zone', password_help: 'Forgot password' };
-const HOW: Record<string, string> = { gps: 'by phone location', ussd: 'by USSD', manual: 'marked by staff' };
+const KIND: Record<Alert['kind'], string> = { emergency: 'Emergency', report: 'Site report', cover_request: 'Needs a guard', outside_zone: 'Outside the zone', password_help: 'Forgot password', leave_auto: 'Leave approved by rule', leave_critical: 'Critical leave', no_answer: 'No answer', patrol_missed: 'Patrol missed', client_report: 'Client report' };
+const VIA: Record<string, string> = { ussd: 'USSD', button: 'an SOS button', system: 'AMINI', client: 'the client' };
+const HOW: Record<string, string> = { gps: 'by phone location', ussd: 'by USSD', manual: 'marked by staff', supervisor: 'by the supervisor at the site' };
 const short = (n: string) => { const p = n.trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0]; };
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const longDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -36,13 +46,15 @@ const longDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-
 /** Two short tones, so an emergency is noticed when nobody is looking at the screen. */
 const sound = () => { try { const c = new AudioContext(); [0, 0.25].forEach(t => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; g.gain.value = 0.15; o.connect(g).connect(c.destination); o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.16); }); setTimeout(() => c.close(), 900); } catch { } };
 
-const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: string; onOpenGuard: (g: { id: string }) => void; onLeaveChanged: () => void; onNavigate: (tab: string) => void }> = ({ role, companies, companyId, onOpenGuard, onLeaveChanged, onNavigate }) => {
+const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: string; onOpenGuard: (g: { id: string }) => void; onLeaveChanged: () => void; onNavigate: (tab: string) => void; onMessage: (to: { kind: ChatKind; id: string; title: string }) => void; guards: Guard[]; allSites: Site[]; codes: DisciplinaryCode[]; unread: number; onChanged: () => void }> = ({ role, companies, companyId, onOpenGuard, onLeaveChanged, onNavigate, onMessage, guards, allSites, codes, unread, onChanged }) => {
   const isSuperAdmin = role === 'super_admin', desk = role !== 'supervisor';
   const [company, setCompany] = useState(companyId || (companies.length === 1 ? companies[0].id : ''));
   const [date, setDate] = useState(isoDay());
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState('');
-  const [view, setView] = useState<'sites' | 'leave' | 'alerts'>('sites');
+  const [view, setView] = useState<'sites' | 'leave' | 'alerts' | 'patrols' | 'reports'>('sites');
+  const [deploying, setDeploying] = useState<string | null>(null);
+  const [rules, setRules] = useState(false);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [person, setPerson] = useState<{ p: Person; site: SiteRow } | null>(null);
   const [posts, setPosts] = useState<SiteRow | null>(null);
@@ -104,7 +116,7 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
     const name = (id: string) => sites.find(s => s.id === id)?.name || 'Site';
     if (r.to_cover?.length) setToCover(c => [...c, ...r.to_cover.filter((x: any) => x.shift_date >= (board?.today || '')).map((x: any) => ({ site: { id: x.site_id, name: name(x.site_id) }, shift: x.shift_type, date: x.shift_date }))]);
   };
-  const mark = async (p: Person, status: 'present' | 'absent' | 'scheduled') => { const ok = await save(api.post('/control/mark', { roster_id: p.roster_id, status }), status === 'present' ? `${p.name} is marked on post.` : status === 'absent' ? `${p.name} is marked absent.` : 'Mark removed.'); if (ok) setPerson(null); };
+  const mark = async (p: Person, status: 'present' | 'absent' | 'scheduled') => { let here = {}; if (!desk && status === 'present') { const h = await locate(); if (!h) return; here = h; } const ok = await save(api.post('/control/mark', { roster_id: p.roster_id, status, ...here }), status === 'present' ? `${p.name} is marked on post.` : status === 'absent' ? `${p.name} is marked absent.` : 'Mark removed.'); if (ok) setPerson(null); };
 
   const header = <PageHeader title="Control room" description={board ? `${longDay(date)}. Updated ${formatTime(board.server_time)}.` : undefined}>
     {isSuperAdmin && <select aria-label="Company" className="field w-auto! max-w-full" value={company} onChange={e => { setCompany(e.target.value); setBoard(null); }}><option value="">Choose a company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
@@ -114,7 +126,10 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
       <button type="button" className="btn btn-secondary btn-icon rounded-l-none!" aria-label="Day after" onClick={() => setDate(addDays(date, 1))}><ChevronRight className="w-4 h-4" /></button>
     </div>
     {!isToday && <button type="button" className="btn btn-secondary" onClick={() => setDate(board?.today || isoDay())}>Today</button>}
-    {desk && !past && <button type="button" className="btn btn-primary" onClick={() => setFilling(true)}><WandSparkles className="w-4 h-4" />Fill the roster</button>}
+    {desk && board && <button type="button" className="btn btn-secondary" onClick={() => setRules(true)}><Settings2 className="w-4 h-4" />Rules</button>}
+    {desk && !past && <button type="button" className="btn btn-secondary" onClick={() => setFilling(true)}><WandSparkles className="w-4 h-4" />Fill the roster</button>}
+    <button type="button" className="btn btn-secondary" onClick={() => onNavigate('messages')}><MessageSquare className="w-4 h-4" />Messages{unread > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-error text-white text-xs grid place-items-center">{unread}</span>}</button>
+    {desk && <button type="button" className="btn btn-primary" onClick={() => setDeploying('')}><UsersRound className="w-4 h-4" />Deploy guards</button>}
   </PageHeader>;
 
   if (!company) return <div className="space-y-5">{header}<div className="panel"><EmptyState title="Choose a company" hint="The control room shows one company at a time." /></div></div>;
@@ -128,7 +143,7 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
       {openAlerts.filter(a => a.kind === 'emergency').map(a => (
         <section key={a.id} role="alert" className="rounded-2xl bg-red-700 text-white p-4 sm:p-5 flex flex-wrap items-center gap-x-5 gap-y-3">
           <Siren className="w-8 h-8 shrink-0" aria-hidden="true" />
-          <div className="grow min-w-56"><p className="font-display font-semibold text-xl">{a.from_name} needs help{a.site_name ? ` at ${a.site_name}` : ''}</p><p>{formatTime(a.created_at)}, sent by {a.channel === 'ussd' ? 'USSD' : 'the app'}. {a.detail}</p></div>
+          <div className="grow min-w-56"><p className="font-display font-semibold text-xl">{a.from_name} needs help{a.site_name ? ` at ${a.site_name}` : ''}</p><p>{formatTime(a.created_at)}, sent by {VIA[a.channel] || 'the app'}. {a.detail}</p></div>
           {a.phone && <a href={`tel:${a.phone}`} className="btn bg-white text-red-800"><Phone className="w-4 h-4" />{a.phone}</a>}
           <button type="button" className="btn border-white! text-white hover:bg-white/10" onClick={() => setClosing(a)}>Close alert</button>
         </section>
@@ -146,10 +161,12 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
         <ul className="mt-2 divide-y divide-slate-200">{toCover.map((c, i) => <li key={i} className="py-2 flex flex-wrap items-center justify-between gap-2"><span>{c.site.name}, {SHIFT_NAME[c.shift].toLowerCase()} shift, {formatDate(c.date)}</span><button type="button" className="btn btn-primary btn-sm" onClick={() => setSlot(c)}>Find cover</button></li>)}</ul>
       </section>}
 
-      {desk && <Tabs label="Control room section" value={view} onChange={setView} items={[{ id: 'sites', label: 'Sites and shifts', count: sites.length }, { id: 'leave', label: 'Leave requests', count: board.leave.length }, { id: 'alerts', label: 'Messages from the field', count: openAlerts.length }]} />}
+      <Tabs<typeof view> label="Control room section" value={view} onChange={setView} items={[{ id: 'sites', label: 'Sites and shifts', count: sites.length }, { id: 'alerts', label: 'Alerts', count: openAlerts.length }, ...(desk ? [{ id: 'leave' as const, label: 'Leave requests', count: board.leave.length }] : []), { id: 'patrols', label: 'Patrols' }, { id: 'reports', label: 'Client reports', count: desk ? board.client_reports : sites.reduce((n, s) => n + (s.client_reports || 0), 0) }]} />
+      {view === 'patrols' && <Patrols companyId={company} embedded />}
+      {view === 'reports' && <ClientReports companyId={company} role={role} guards={guards} codes={codes} embedded onChanged={() => { load(); onChanged(); }} />}
 
       {view === 'sites' && <>
-        <FilterBar f={f} showSort placeholder="Search site, supervisor or guard" />
+        <FilterBar f={f} showSort placeholder="Search site, supervisor or guard" onExport={() => exportCsv(`control-room-${date}`, ['Site', 'Supervisor', 'Shift', 'Starts', 'Needed', 'Guard', 'State', 'Checked in', 'Checked out'], f.filtered.flatMap(s => s.shifts.filter(x => x.needed || x.people.length).flatMap(x => (x.people.length ? x.people.map(p => [s.name, s.supervisor_name, SHIFT_NAME[x.type], x.starts_at, x.needed, p.name, STATE[p.state].label, formatTime(p.checked_in_at), formatTime(p.checked_out_at)]) : [[s.name, s.supervisor_name, SHIFT_NAME[x.type], x.starts_at, x.needed, '', 'Nobody yet', '', '']]))))} />
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-slate-600">
           {(['on_post', 'expected', 'late', 'absent', 'on_leave', 'finished'] as State[]).map(s => <span key={s} className="inline-flex items-center gap-1.5"><span className={cx('w-4 h-4 rounded border', STATE[s].look)} />{STATE[s].label}</span>)}
           <span className="inline-flex items-center gap-1.5"><span className="w-4 h-4 rounded border border-dashed border-red-600 bg-red-50" />Nobody yet</span>
@@ -158,10 +175,16 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
           <ul className="panel divide-y divide-slate-200">
             {f.rows.map(s => (
               <li key={s.id} className="p-4 sm:p-5 grid xl:grid-cols-[15rem_minmax(0,1fr)] gap-x-6 gap-y-3">
-                <div className="flex xl:block items-start justify-between gap-3">
+                <div className="sm:flex xl:block items-start justify-between gap-3">
                   <div className="min-w-0"><h2 className="text-lg truncate">{s.name}</h2>
-                    <p className="text-[15px] text-slate-600">{s.supervisor_name ? <>{s.supervisor_name}{s.supervisor_phone && <>, <a className="text-primary-dark underline underline-offset-2" href={`tel:${s.supervisor_phone}`}>call</a></>}</> : <span className="text-red-700 font-medium">No supervisor</span>}</p></div>
-                  {desk && role !== 'hr_officer' && <button type="button" className="btn btn-ghost btn-sm xl:-ml-2.5 xl:mt-1 shrink-0" onClick={() => setPosts(s)}><Settings2 className="w-4 h-4" />Guards needed</button>}
+                    <p className="text-[15px] text-slate-600">{s.supervisor_name ? <>{s.supervisor_name}{s.supervisor_phone && <>, <a className="text-primary-dark underline underline-offset-2" href={`tel:${s.supervisor_phone}`}>call</a></>}</> : <span className="text-red-700 font-medium">No supervisor</span>}</p>
+                    {(s.round || !!s.client_reports) && <p className="mt-1 flex flex-wrap gap-1.5">{s.round && <button type="button" onClick={() => setView('patrols')}><Badge tone={s.round.status === 'done' ? 'good' : s.round.status === 'open' ? 'info' : 'bad'}>{s.round.status === 'open' ? `Patrol ${s.round.hit} of ${s.round.points}` : s.round.status === 'done' ? 'Patrol done' : 'Patrol missed'}</Badge></button>}{!!s.client_reports && <button type="button" onClick={() => setView('reports')}><Badge tone="warn">{`${s.client_reports} client ${s.client_reports === 1 ? 'report' : 'reports'}`}</Badge></button>}</p>}</div>
+                  {desk && <div className="flex flex-wrap -ml-2.5 sm:ml-0 xl:-ml-2.5 mt-1 sm:justify-end xl:justify-start">
+                    {role !== 'hr_officer' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPosts(s)}><Settings2 className="w-4 h-4" />Guards needed</button>}
+                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Deploy guards to ${s.name}`} onClick={() => setDeploying(s.id)}><UsersRound className="w-4 h-4" />Deploy</button>
+                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Message everyone at ${s.name}`} onClick={() => onMessage({ kind: 'site', id: s.id, title: s.name })}><MessageSquare className="w-4 h-4" />Site chat</button>
+                    {s.supervisor_id && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onMessage({ kind: 'staff', id: s.supervisor_id!, title: s.supervisor_name || 'Supervisor' })}><MessageSquare className="w-4 h-4" />Supervisor chat</button>}
+                  </div>}
                 </div>
                 <div className="grid md:grid-cols-2 2xl:grid-cols-3 gap-x-6 gap-y-4">
                   {s.shifts.filter(x => x.needed || x.people.length).map(x => (
@@ -186,10 +209,10 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
       </>}
 
       {view === 'leave' && <section className="panel">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-200"><p className="text-slate-700">Approving leave takes the guard off those shifts and shows you what needs cover.</p><button type="button" className="btn btn-secondary" onClick={() => setEnterLeave(true)}><Plus className="w-4 h-4" />Enter leave for a guard</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-200"><p className="text-slate-700 max-w-prose">Every request is checked against your rules. Those that pass are approved at once, and the rest wait here.</p><button type="button" className="btn btn-secondary" onClick={() => setEnterLeave(true)}><Plus className="w-4 h-4" />Enter leave for a guard</button></div>
         {board.leave.length ? <ul className="divide-y divide-slate-200">{board.leave.map(l => (
           <li key={l.id} className="px-4 sm:px-5 py-4 flex flex-wrap items-center gap-x-5 gap-y-3">
-            <div className="grow min-w-56"><p className="font-semibold">{l.guard_name}</p><p className="text-[15px] text-slate-600">{formatDate(l.start_date)} to {formatDate(l.end_date)}{l.site_name ? `, ${l.site_name}` : ''}</p><p className="text-[15px]">{l.reason}</p></div>
+            <div className="grow min-w-56"><p className="font-semibold flex flex-wrap items-center gap-2">{l.guard_name}{l.level && <Badge tone={l.level === 'critical' ? 'bad' : 'neutral'}>{l.level === 'critical' ? 'Critical' : 'Not critical'}</Badge>}{l.category && <span className="font-normal text-slate-600">{LEAVE_KIND[l.category]}</span>}</p><p className="text-[15px] text-slate-600">{formatDate(l.start_date)} to {formatDate(l.end_date)}{l.site_name ? `, ${l.site_name}` : ''}</p><p className="text-[15px]">{l.reason}{l.evidence_url && <>. <a className="text-primary-dark underline" target="_blank" rel="noreferrer" href={fileUrl(l.evidence_url)}>Open the proof</a></>}</p><LeaveChecks checks={l.checks} /></div>
             <Badge tone={l.shifts_affected ? 'warn' : 'neutral'}>{l.shifts_affected ? `${l.shifts_affected} shift${l.shifts_affected === 1 ? '' : 's'} to cover` : 'No shifts planned'}</Badge>
             <div className="flex flex-wrap gap-2">{l.phone && <a className="btn btn-ghost btn-sm" href={`tel:${l.phone}`}><Phone className="w-4 h-4" />Call</a>}<button type="button" className="btn btn-secondary btn-sm" onClick={() => decide(l, 'rejected')}>Reject</button><button type="button" className="btn btn-primary btn-sm" onClick={() => decide(l, 'approved')}>Approve</button></div>
           </li>))}</ul> : <EmptyState title="No leave waiting" hint="Requests from the app and from USSD appear here." />}
@@ -198,9 +221,9 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
       {view === 'alerts' && <section className="panel">
         {board.alerts.length ? <ul className="divide-y divide-slate-200">{board.alerts.map(a => (
           <li key={a.id} className={cx('px-4 sm:px-5 py-4 flex flex-wrap items-center gap-x-5 gap-y-3', a.status === 'closed' && 'bg-slate-50')}>
-            <div className="grow min-w-56"><p className="flex flex-wrap items-center gap-2"><Badge tone={a.status === 'closed' ? 'neutral' : a.kind === 'emergency' ? 'bad' : a.kind === 'report' ? 'info' : 'warn'}>{KIND[a.kind]}</Badge><span className="font-semibold">{a.from_name}</span><span className="text-[15px] text-slate-600">{a.site_name ? `${a.site_name}, ` : ''}{formatTime(a.created_at)}, {a.channel === 'ussd' ? 'USSD' : 'app'}</span></p><p className="mt-1">{a.detail}</p>{a.status === 'closed' && <p className="text-[15px] text-slate-600">Closed by {a.handled_name}{a.note ? `: ${a.note}` : ''}</p>}</div>
-            {a.status === 'open' && <div className="flex gap-2">{a.phone && <a className="btn btn-secondary btn-sm" href={`tel:${a.phone}`}><Phone className="w-4 h-4" />Call</a>}<button type="button" className="btn btn-primary btn-sm" onClick={() => setClosing(a)}>Close</button></div>}
-          </li>))}</ul> : <EmptyState title="Nothing from the field" hint="Emergencies, site reports and requests for more guards appear here within 15 seconds." />}
+            <div className="grow min-w-56"><p className="flex flex-wrap items-center gap-2"><Badge tone={a.status === 'closed' ? 'neutral' : a.kind === 'emergency' ? 'bad' : ['report', 'leave_auto', 'client_report'].includes(a.kind) ? 'info' : ['no_answer', 'patrol_missed', 'leave_critical'].includes(a.kind) ? 'bad' : 'warn'}>{KIND[a.kind]}</Badge><span className="font-semibold">{a.from_name}</span><span className="text-[15px] text-slate-600">{a.site_name ? `${a.site_name}, ` : ''}{formatTime(a.created_at)}, {a.channel === 'ussd' ? 'USSD' : a.channel === 'app' ? 'app' : VIA[a.channel]?.replace(/^(an|the) /, '') || a.channel}</span></p><p className="mt-1">{a.detail}</p>{a.status === 'closed' && <p className="text-[15px] text-slate-600">Closed by {a.handled_name}{a.note ? `: ${a.note}` : ''}</p>}</div>
+            {a.status === 'open' && <div className="flex flex-wrap gap-2">{a.guard_id && desk && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onMessage({ kind: 'guard', id: a.guard_id!, title: a.from_name })}><MessageSquare className="w-4 h-4" />Message</button>}{a.kind === 'client_report' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setView('reports')}>Open report</button>}{a.phone && <a className="btn btn-secondary btn-sm" href={`tel:${a.phone}`}><Phone className="w-4 h-4" />Call</a>}<button type="button" className="btn btn-primary btn-sm" onClick={() => setClosing(a)}>Close</button></div>}
+          </li>))}</ul> : <EmptyState title="No alerts" hint="Emergencies, missed patrols, client reports and requests for guards appear here within 15 seconds." />}
       </section>}
 
       {slot && <AssignModal slot={slot} company={company} smsReady={board.sms_ready} onClose={() => setSlot(null)} onDone={() => { setToCover(c => c.filter(x => x !== slot)); setSlot(null); load(); }} />}
@@ -213,6 +236,7 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
         return <Modal title={p.name} description={`${site.name}, ${SHIFT_NAME[p.shift].toLowerCase()} shift${p.is_cover ? ', covering from another site' : ''}`} onClose={() => setPerson(null)} footer={<>
           {desk && !past && p.state !== 'on_post' && <button type="button" className="btn btn-ghost text-red-700! mr-auto" onClick={async () => { if (await save(api.delete(`/rosters/${p.roster_id}`), `${p.name} is off this shift.`)) setPerson(null); }}>Take off shift</button>}
           <button type="button" className="btn btn-secondary" onClick={() => { setPerson(null); onOpenGuard({ id: p.guard_id }); }}>Open file</button>
+          {desk && <button type="button" className="btn btn-secondary" onClick={() => { setPerson(null); onMessage({ kind: 'guard', id: p.guard_id, title: p.name }); }}><MessageSquare className="w-4 h-4" />Message</button>}
           {p.phone && <a className="btn btn-primary" href={`tel:${p.phone}`}><Phone className="w-4 h-4" />Call</a>}
         </>}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2">
@@ -223,12 +247,14 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
             <dt className="text-slate-600">Phone</dt><dd className="tabular-nums">{p.phone || 'Not given'}</dd>
           </dl>
           {canMark && <div className="mt-5 flex flex-wrap gap-2">
-            {p.state !== 'on_post' && <button type="button" className="btn btn-secondary" onClick={() => mark(p, 'present')}>Mark on post</button>}
+            {p.state !== 'on_post' && <button type="button" className="btn btn-secondary" onClick={() => mark(p, 'present')}>{desk ? 'Mark on post' : 'Check in, I am at the site'}</button>}
             {p.state !== 'absent' && <button type="button" className="btn btn-secondary" onClick={() => mark(p, 'absent')}>Mark absent</button>}
             {['on_post', 'absent'].includes(p.state) && <button type="button" className="btn btn-ghost" onClick={() => mark(p, 'scheduled')}>Undo mark</button>}
           </div>}
         </Modal>;
       })()}
+      {deploying !== null && <DeployModal guards={guards.filter(g => g.status === 'active' && g.company_id === company)} sites={allSites.filter(s => s.company_id === company)} siteId={deploying} onClose={() => setDeploying(null)} onDone={() => { load(); onChanged(); }} />}
+      {rules && <RulesModal companyId={company} role={role} show="field" onClose={() => setRules(false)} />}
       {!desk && <p className="text-[15px] text-slate-600">To change who is on a shift, <button type="button" className="text-primary-dark underline" onClick={() => onNavigate('roster')}>open the roster</button>.</p>}
     </div>
   );
@@ -257,15 +283,20 @@ const AssignModal: React.FC<{ slot: Slot; company: string; smsReady: boolean; on
   </Modal>;
 };
 
-const PostsModal: React.FC<{ site: SiteRow; onClose: () => void; onSave: (rows: Array<{ shift_type: ShiftType; guards_needed: number; starts_at: string }>) => Promise<void> }> = ({ site, onClose, onSave }) => {
+const PostsModal: React.FC<{ site: SiteRow; onClose: () => void; onSave: (rows: Array<{ shift_type: ShiftType; guards_needed: number; starts_at: string; hours: number }>) => Promise<void> }> = ({ site, onClose, onSave }) => {
   const [rows, setRows] = useState(site.shifts.map(s => ({ shift_type: s.type, guards_needed: s.needed, starts_at: s.starts_at, hours: s.hours })));
   const [busy, setBusy] = useState(false);
   const set = (i: number, p: object) => setRows(r => r.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const eight = rows.filter(r => r.guards_needed > 0).length > 0 && rows.filter(r => r.guards_needed > 0).every(r => r.hours <= 8);
+  const FORM = { 12: { day: ['06:00', 12], swing: ['14:00', 8], night: ['18:00', 12] }, 8: { day: ['06:00', 8], swing: ['14:00', 8], night: ['22:00', 8] } } as const;
+  const form = (h: 8 | 12) => setRows(r => r.map(x => ({ ...x, starts_at: FORM[h][x.shift_type][0], hours: FORM[h][x.shift_type][1], guards_needed: h === 12 && x.shift_type === 'swing' ? 0 : h === 8 && x.shift_type === 'swing' && !x.guards_needed ? Math.max(1, r[0].guards_needed) : x.guards_needed })));
   return <Modal title="Guards needed" description={`${site.name}, every day`} onClose={onClose} footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="posts" className="btn btn-primary" disabled={busy}>Save</button></>}>
     <form id="posts" className="space-y-4" onSubmit={async e => { e.preventDefault(); setBusy(true); await onSave(rows); setBusy(false); }}>
-      {rows.map((r, i) => <fieldset key={r.shift_type} className="grid grid-cols-2 gap-3"><legend className="font-semibold mb-1">{SHIFT_NAME[r.shift_type]} shift, {r.hours} hours</legend>
+      <div><p className="field-label">Shift form</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!eight} className={cx('btn', eight ? 'btn-secondary' : 'btn-primary')} onClick={() => form(12)}>Two of 12 hours</button><button type="button" aria-pressed={eight} className={cx('btn', eight ? 'btn-primary' : 'btn-secondary')} onClick={() => form(8)}>Three of 8 hours</button></div></div>
+      {rows.map((r, i) => <fieldset key={r.shift_type} className="grid grid-cols-3 gap-3"><legend className="font-semibold mb-1">{eight ? { day: 'A, morning', swing: 'B, evening', night: 'C, night' }[r.shift_type] : `${SHIFT_NAME[r.shift_type]} shift`}</legend>
         <label><span className="field-label">Guards</span><input type="number" min={0} max={500} required className="field" value={r.guards_needed} onChange={e => set(i, { guards_needed: Number(e.target.value) })} /></label>
         <label><span className="field-label">Starts at</span><input type="time" required className="field" value={r.starts_at} onChange={e => set(i, { starts_at: e.target.value })} /></label>
+        <label><span className="field-label">Hours</span><input type="number" min={1} max={24} required className="field" value={r.hours} onChange={e => set(i, { hours: Number(e.target.value) })} /></label>
       </fieldset>)}
     </form>
   </Modal>;
@@ -288,14 +319,15 @@ const FillModal: React.FC<{ date: string; noPosts: boolean; onClose: () => void;
 
 const LeaveModal: React.FC<{ company: string; onClose: () => void; onDone: () => void }> = ({ company, onClose, onDone }) => {
   const [guards, setGuards] = useState<PickOption[]>([]);
-  const [v, setV] = useState({ guard_id: '', start_date: '', end_date: '', reason: '' });
+  const [v, setV] = useState({ guard_id: '', category: 'sick', start_date: '', end_date: '', reason: '' });
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.get<any[]>('/guards?view=list').then(r => setGuards((r.data || []).filter(g => g.company_id === company && g.status === 'active').map(g => ({ id: g.id, label: g.full_name, detail: g.phone })))); }, []);
-  const send = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); const r = await api.post('/ops/leave-requests', v); setBusy(false); if (r.error) return notify('error', r.error); notify('success', 'Leave request entered. Approve it when you are ready.'); onDone(); };
+  const send = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); const r = await api.post('/ops/leave-requests', v); setBusy(false); if (r.error) return notify('error', r.error); notify('success', r.data?.status === 'approved' ? 'Leave request entered. It passed every rule, so it is approved.' : 'Leave request entered. Approve it when you are ready.'); onDone(); };
   return <Modal title="Enter leave for a guard" description="For requests that come by phone call." onClose={onClose} footer={<><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="leave-form" className="btn btn-primary" disabled={busy || !v.guard_id}>Enter request</button></>}>
     <form id="leave-form" className="space-y-4" onSubmit={send}>
       <PickPerson options={guards} value={v.guard_id} onPick={guard_id => setV(x => ({ ...x, guard_id }))} placeholder="Search guard" empty="Loading guards" max={20} />
       <div className="grid grid-cols-2 gap-3"><label><span className="field-label">First day</span><input type="date" required min={isoDay()} className="field" value={v.start_date} onChange={e => setV(x => ({ ...x, start_date: e.target.value, end_date: x.end_date || e.target.value }))} /></label><label><span className="field-label">Last day</span><input type="date" required min={v.start_date || isoDay()} className="field" value={v.end_date} onChange={e => setV(x => ({ ...x, end_date: e.target.value }))} /></label></div>
+      <label className="block"><span className="field-label">Kind of leave</span><select className="field" value={v.category} onChange={e => setV(x => ({ ...x, category: e.target.value }))}>{Object.entries(LEAVE_KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label className="block"><span className="field-label">Reason</span><input required className="field" value={v.reason} onChange={e => setV(x => ({ ...x, reason: e.target.value }))} /></label>
     </form>
   </Modal>;

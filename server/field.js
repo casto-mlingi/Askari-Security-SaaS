@@ -59,6 +59,34 @@ field.delete('/rosters/:id', allow(...SCHEDULERS), route(async req => {
   await q('DELETE FROM rosters WHERE id = $1', [r.id]);
   return { ok: true };
 }));
+/** Many cells of the roster at once. Each is checked on its own, so one clash never loses the rest. */
+field.post('/rosters/bulk', allow(...SCHEDULERS), route(async req => {
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).slice(0, 1500), saved = [], removed = [], problems = [], people = new Map();
+  if (!items.length) fail(400, 'Nothing to save.');
+  for (const it of items) {
+    const date = day(it?.shift_date);
+    if (!date || (it.shift_type && !SHIFTS.includes(it.shift_type))) continue;
+    let g = people.get(it.guard_id);
+    if (!g) { try { g = await guardFor(req, it.guard_id); } catch (e) { g = { bad: e.message, full_name: 'Guard' }; } people.set(it.guard_id, g); }
+    const no = why => problems.push({ guard_id: it.guard_id, name: g.full_name, date, why });
+    if (g.bad) { no(g.bad); continue; }
+    if (g.status !== 'active') { no('Not an active guard'); continue; }
+    const row = await tx(async t => {
+      await t.q('SELECT pg_advisory_xact_lock(hashtext($1))', [`${g.id}${date}`]);
+      const had = await t.one('SELECT * FROM rosters WHERE guard_id = $1 AND shift_date = $2 ORDER BY created_at LIMIT 1', [g.id, date]);
+      if (!it.shift_type) { if (!had) return null; if (had.status !== 'scheduled') return { why: had.status === 'on_leave' ? 'On leave' : 'Attendance is already recorded' }; await t.q('DELETE FROM rosters WHERE id = $1', [had.id]); return { gone: had.id }; }
+      if (await t.one("SELECT 1 AS x FROM leave_requests WHERE guard_id = $1 AND status = 'approved' AND $2::date BETWEEN start_date AND end_date", [g.id, date])) return { why: 'On approved leave' };
+      const site = (isUuid(it.site_id) && (await t.one('SELECT id FROM sites WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR supervisor_id = $3)', [it.site_id, g.company_id, req.user.role === 'supervisor' ? req.user.id : null]))?.id) || had?.site_id || g.current_site_id;
+      if (!site) return { why: 'Has no site' };
+      if (had && had.status !== 'scheduled') return { why: 'Attendance is already recorded' };
+      return had ? t.one('UPDATE rosters SET shift_type = $2, site_id = $3, updated_at = now() WHERE id = $1 RETURNING *', [had.id, it.shift_type, site])
+        : t.one("INSERT INTO rosters (company_id, site_id, guard_id, shift_date, shift_type, status) VALUES ($1,$2,$3,$4,$5,'scheduled') RETURNING *", [g.company_id, site, g.id, date, it.shift_type]);
+    });
+    if (row?.why) no(row.why); else if (row?.gone) removed.push(row.gone); else if (row) saved.push(row);
+  }
+  if (saved.length + removed.length > 1) record(req, 'Changed the roster', { entity: 'roster', detail: `${saved.length} shifts set, ${removed.length} removed` });
+  return { saved, removed, problems };
+}));
 /** Repeats a run of days straight after itself. Days that already have a shift, or approved leave, are left alone. */
 field.post('/rosters/copy', allow(...SCHEDULERS), route(async req => {
   const start = day(req.body?.start) || fail(400, 'Choose a start date.');

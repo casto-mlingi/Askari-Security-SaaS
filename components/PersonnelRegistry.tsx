@@ -59,13 +59,13 @@ const PersonnelRegistry: React.FC<PersonnelRegistryProps> = ({
   const currentCompanyId = currentUser.company_id;
 
   // Strict isolation: only a super admin sees more than their own company
-  const staff = useMemo(() => profiles.filter(p => isSuperAdmin || !currentCompanyId || p.company_id === currentCompanyId), [profiles, isSuperAdmin, currentCompanyId]);
+  const staff = useMemo(() => profiles.filter(p => p.role !== UserRole.CLIENT).filter(p => isSuperAdmin || !currentCompanyId || p.company_id === currentCompanyId), [profiles, isSuperAdmin, currentCompanyId]);
   const companyGuards = useMemo(() => guards.filter(g => isSuperAdmin || !currentCompanyId || g.company_id === currentCompanyId), [guards, isSuperAdmin, currentCompanyId]);
 
   const isCompanyAdmin = currentUser.role === UserRole.COMPANY_ADMIN;
   const availableRoles = useMemo(() => {
     const field = [UserRole.SUPERVISOR, UserRole.CONTROL_ROOM, UserRole.PROCUREMENT, UserRole.REG_OFFICER];
-    const admin = [...field, UserRole.FINANCE];
+    const admin = [...field, UserRole.OPERATIONS_MANAGER, UserRole.FINANCE];
     return isSuperAdmin ? [UserRole.COMPANY_ADMIN, UserRole.HR_OFFICER, ...admin, UserRole.SYSTEM_HR] : isCompanyAdmin ? [...admin, UserRole.HR_OFFICER] : field;
   }, [isSuperAdmin, isCompanyAdmin]);
   const mayManage = (p: Profile) => p.id !== currentUser.id && availableRoles.includes(p.role);

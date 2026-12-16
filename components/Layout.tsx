@@ -18,6 +18,7 @@ interface LayoutProps {
   companyName?: string;
   currentUser?: Profile | Guard | null;
   unreadAlertsCount?: number;
+  unreadMessages?: number;
   onAlerts?: () => void;
   findItems?: FindItem[];
   /** Given to a super admin, who can look at one company or all of them. */
@@ -26,7 +27,7 @@ interface LayoutProps {
   onCompany?: (id: string) => void;
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, onAlerts, findItems = [], companies, company = '', onCompany }) => {
+const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, unreadMessages = 0, onAlerts, findItems = [], companies, company = '', onCompany }) => {
   const [drawer, setDrawer] = useState(false);
   const [finding, setFinding] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -34,7 +35,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
   const main = useRef<HTMLElement>(null);
   const applicant = isApplicantUser(currentUser);
   const guard = isActiveGuard(currentUser);
-  const staff = !applicant && !guard;
+  const client = String(userRole || '') === 'client';
+  const staff = !applicant && !guard && !client;
 
   const go = (tab: string) => { setActiveTab(tab); setDrawer(false); };
   useEffect(() => { main.current?.scrollTo(0, 0); }, [activeTab]);
@@ -57,12 +59,12 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
   return (
     <div className="flex h-dvh bg-background overflow-hidden">
       <div className={cx('hidden lg:block shrink-0 transition-[width] duration-150', collapsed ? 'w-16' : 'w-60')}>
-        <Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} collapsed={collapsed}
+        <Sidebar unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed(c => { try { localStorage.setItem('amini_nav_collapsed', c ? '0' : '1'); } catch { } return !c; })} />
       </div>
       {drawer && (
         <div className="lg:hidden fixed inset-0 z-[110] flex">
-          <div className="w-72 max-w-[85vw] h-full"><Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} onClose={() => setDrawer(false)} /></div>
+          <div className="w-72 max-w-[85vw] h-full"><Sidebar unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} onClose={() => setDrawer(false)} /></div>
           <button type="button" aria-label="Close menu" className="grow bg-slate-950/50" onClick={() => setDrawer(false)} />
         </div>
       )}
@@ -88,7 +90,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
         <main ref={main} className="grow overflow-y-auto overflow-x-hidden px-4 sm:px-5 lg:px-8 py-5 lg:py-7">
           <div className="max-w-[90rem] mx-auto">{children}</div>
         </main>
-        <MobileNav activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser || null} onOpenMenu={() => setDrawer(true)} />
+        <MobileNav unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser || null} onOpenMenu={() => setDrawer(true)} />
       </div>
       {changingPassword && <PasswordModal onClose={() => setChangingPassword(false)} />}
       {finding && <QuickFind items={found} onClose={() => setFinding(false)} />}

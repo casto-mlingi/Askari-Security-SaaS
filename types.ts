@@ -9,7 +9,9 @@ export enum UserRole {
   CONTROL_ROOM = 'control_room',
   GUARD = 'guard',
   REG_OFFICER = 'reg_officer',
-  FINANCE = 'finance'
+  FINANCE = 'finance',
+  OPERATIONS_MANAGER = 'operations_manager',
+  CLIENT = 'client'
 }
 
 export enum SubscriptionStatus {
@@ -100,6 +102,8 @@ export interface Site {
   supervisor_id?: string;
   /** Posted at the site. Guards type it on USSD to prove they are there. */
   check_in_code?: string;
+  /** What guards must know and do at this site. They read it in the app. */
+  post_orders?: string;
   incident_count?: number; // Denormalized for display
   created_at: string;
   updated_at?: string;
@@ -312,6 +316,11 @@ export interface LeaveRequest {
   end_date: string;
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
+  category?: string;
+  level?: 'critical' | 'normal';
+  checks?: Array<{ ok: boolean; text: string }>;
+  is_auto?: boolean;
+  evidence_url?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -344,7 +353,10 @@ export interface AttendanceLog {
   supervisor_id?: string;
   checked_in_at: string;
   checked_out_at?: string | null;
-  method?: 'gps' | 'ussd' | 'manual';
+  method?: 'gps' | 'ussd' | 'manual' | 'supervisor';
+  recorded_by?: string;
+  out_method?: string;
+  out_by?: string;
   guard_name?: string;
   site_name?: string;
   lat: number;

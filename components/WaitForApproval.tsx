@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Guard } from '../types';
 import { ageFrom, formatDate, Initial, PageHeader, ReasonModal, ScoreBar } from './ui';
-import { Column, DataTable, FilterBar, useDataFilter } from './ui/filters';
+import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 interface WaitForApprovalProps {
   guards: Guard[];
@@ -45,7 +45,7 @@ const WaitForApproval: React.FC<WaitForApprovalProps> = ({ guards, onOpenDossier
   return (
     <div className="space-y-5">
       <PageHeader title="Wait for approval" description="Approving an applicant puts them in the marketplace for companies to hire." />
-      <FilterBar f={f} placeholder="Search name, NIDA number or phone" />
+      <FilterBar f={f} placeholder="Search name, NIDA number or phone" onExport={() => exportCsv('applicants', ['Name', 'NIDA number', 'Phone', 'Complete %', 'Applied'], f.filtered.map(g => [g.full_name, g.nida_number, g.phone, readiness(g), String(g.created_at || '').slice(0, 10)]))} />
       <DataTable f={f} columns={columns} rowKey={g => g.id} noun="applicants" emptyTitle="No applicants waiting" emptyHint="New applications appear here as soon as they are submitted." />
       {editing && <ReasonModal title="Request edit" body={`${editing.full_name} sees this note and can change their application.`} label="What needs to change?" confirmLabel="Send and unlock" onConfirm={reason => onRequestEdit(editing.id, reason)} onClose={() => setEditing(null)} />}
     </div>

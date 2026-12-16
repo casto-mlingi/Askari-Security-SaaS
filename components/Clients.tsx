@@ -81,6 +81,25 @@ const Clients: React.FC<{ companyId: string; tab: 'clients' | 'invoices' }> = ({
   );
 };
 
+interface Login { id: string; full_name: string; email: string; phone?: string; is_active: boolean }
+/** People at the client who can sign in. They see only their own sites. */
+const Logins: React.FC<{ client: Client }> = ({ client }) => {
+  const [rows, setRows] = useState<Login[] | null>(null), [v, setV] = useState<{ full_name: string; email: string; phone: string; password: string } | null>(null), [reset, setReset] = useState<{ id: string; password: string } | null>(null), [busy, setBusy] = useState(false);
+  const url = `/clients/${client.id}/logins`, load = () => api.get<Login[]>(url).then(r => setRows(r.data || []));
+  useEffect(() => { load(); }, [client.id]);
+  const run = async (req: Promise<any>, done: string) => { setBusy(true); const r = await req; setBusy(false); if (r.error) { notify('error', r.error); return false; } notify('success', done); load(); return true; };
+  return <section className="mt-6 pt-5 border-t border-slate-200 space-y-3">
+    <div className="flex items-center justify-between gap-3"><h3 className="text-lg">Client sign-ins</h3>{!v && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setV({ full_name: String(client.contact_name || ''), email: String(client.email || ''), phone: String(client.phone || ''), password: '' })}>Add sign-in</button>}</div>
+    <p className="text-slate-600">They see the guards at their sites, patrols and invoices, and can report a problem with photos.</p>
+    {v && <form className="p-4 rounded-lg bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-3" onSubmit={async e => { e.preventDefault(); if (await run(api.post(url, v), 'Sign-in made. Give them the email and password.')) setV(null); }}>
+      {([['full_name', 'Full name', 'text'], ['email', 'Email', 'email'], ['phone', 'Phone', 'tel'], ['password', 'First password, 8 or more', 'text']] as const).map(([k, l, t]) => <label key={k} className="block"><span className="field-label">{l}</span><input type={t} required={k !== 'phone'} minLength={k === 'password' ? 8 : undefined} autoComplete="off" className="field" value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>)}
+      <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn btn-secondary" onClick={() => setV(null)}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>Make sign-in</button></div></form>}
+    {rows && rows.length > 0 && <ul className="divide-y divide-slate-200 border-y border-slate-200">{rows.map(p => <li key={p.id} className="py-2.5 flex flex-wrap items-center gap-2"><span className="grow min-w-40"><span className="font-medium">{p.full_name}</span><span className="block text-slate-600">{p.email}{p.is_active ? '' : ', closed'}</span></span>
+      {reset?.id === p.id ? <form className="flex gap-2" onSubmit={async e => { e.preventDefault(); if (await run(api.patch(`${url}/${p.id}`, { password: reset.password }), 'Password set.')) setReset(null); }}><input aria-label="New password" required minLength={8} autoFocus autoComplete="off" className="field w-44!" placeholder="New password" value={reset.password} onChange={e => setReset({ ...reset, password: e.target.value })} /><button type="submit" className="btn btn-primary" disabled={busy}>Set</button></form>
+        : <><button type="button" className="btn btn-secondary btn-sm" onClick={() => setReset({ id: p.id, password: '' })}>Set password</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => run(api.patch(`${url}/${p.id}`, { is_active: !p.is_active }), p.is_active ? 'Sign-in closed.' : 'Sign-in open again.')}>{p.is_active ? 'Close' : 'Open again'}</button></>}</li>)}</ul>}
+  </section>;
+};
+
 const ClientModal: React.FC<{ client: Client | null; sites: SiteRow[]; clients: Client[]; companyId: string; onClose: () => void; onSaved: () => void }> = ({ client, sites, clients, companyId, onClose, onSaved }) => {
   const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(['name', 'contact_name', 'phone', 'email', 'address', 'tin', 'vrn'].map(k => [k, String((client as any)?.[k] || '')])));
   const [active, setActive] = useState(client?.is_active ?? true);
@@ -106,6 +125,7 @@ const ClientModal: React.FC<{ client: Client | null; sites: SiteRow[]; clients: 
       </fieldset>
       {client && <label className="flex items-center gap-2.5"><input type="checkbox" className="w-[18px] h-[18px] accent-primary" checked={active} onChange={e => setActive(e.target.checked)} />Still a client. Untick to stop monthly invoices.</label>}
     </form>
+    {client && <Logins client={client} />}
     {removing && <ConfirmModal title={`Delete ${client!.name}?`} body="Their sites stay, without a client. A client with invoices cannot be deleted." confirmLabel="Delete client" onClose={() => setRemoving(false)} onConfirm={async () => { const r = await api.delete(`/clients/${client!.id}`); if (r.error) return notify('error', r.error); notify('success', 'Client deleted.'); onSaved(); }} />}
   </Modal>;
 };

@@ -4,9 +4,11 @@ import Auth from './components/Auth';
 import { canOpen, getNavItems, homeOf, ONE_COMPANY } from './components/navigation';
 import { FindItem } from './components/QuickFind';
 import { NotificationManager } from './components/Notification';
-import { formatDate, humanize, isoDay, notify } from './components/ui';
+import { formatDate, humanize, isoDay, notify, useLive } from './components/ui';
 import { presetFilter } from './components/ui/filters';
 import { api, session } from './services/api';
+import type { ChatKind } from './components/Chat';
+import { setOwner } from './utils/export';
 import { Announcement, ApiResponse, AttendanceLog, Company, DisciplinaryCode, DisciplinaryRecord, Guard, IncidentReport, LeaveRequest, Profile, ResubmitRequest, Site, UserRole } from './types';
 
 // Each page is downloaded the first time it is opened, so signing in stays quick.
@@ -37,6 +39,13 @@ const InterviewReport = lazy(() => import('./components/InterviewReport'));
 const ApplicantDashboard = lazy(() => import('./components/ApplicantDashboard'));
 const GuardOperations = lazy(() => import('./components/GuardOperations'));
 const GuardProfile = lazy(() => import('./components/GuardProfile'));
+const Messages = lazy(() => import('./components/Chat'));
+const ChatModal = lazy(() => import('./components/Chat').then(m => ({ default: m.ChatModal })));
+const Patrols = lazy(() => import('./components/Patrols'));
+const ClientReports = lazy(() => import('./components/ClientReports'));
+const SiteLog = lazy(() => import('./components/SiteLog'));
+const Overtime = lazy(() => import('./components/Overtime'));
+const ClientPortal = lazy(() => import('./components/ClientPortal'));
 const NoticeBoard = lazy(() => import('./components/NoticeBoard'));
 const WaitForApproval = lazy(() => import('./components/WaitForApproval'));
 const ForensicDisclosure = lazy(() => import('./components/ForensicDisclosure'));
@@ -68,6 +77,12 @@ const PAGES: Record<string, () => Promise<unknown>> = {
   'access': () => import('./components/Access'),
   'application-status': () => import('./components/ApplicantDashboard'),
   'profile-update': () => import('./components/IntakeManager'),
+  'messages': () => import('./components/Chat'),
+  'patrols': () => import('./components/Patrols'),
+  'client-reports': () => import('./components/ClientReports'),
+  'site-log': () => import('./components/SiteLog'),
+  'overtime': () => import('./components/Overtime'),
+  'client-home': () => import('./components/ClientPortal'),
   'notice-board': () => import('./components/NoticeBoard'),
 };
 
@@ -102,6 +117,8 @@ const App: React.FC = () => {
   const [endedNote, setEndedNote] = useState('');
   const [openedGuard, setOpenedGuard] = useState<Guard | null>(null);
   const [intakeGuard, setIntakeGuard] = useState<Guard | null>(null);
+  const [unread, setUnread] = useState(0);
+  const [chatTo, setChatTo] = useState<{ kind: ChatKind; id: string; title: string } | null>(null);
   const lastLoad = useRef(0);
   const who = useRef(account?.id);
   who.current = account?.id;
@@ -119,7 +136,9 @@ const App: React.FC = () => {
   }, [full, only]);
   const workId = companyId || only || (full.companies.length === 1 ? full.companies[0].id : undefined);
   const pickCompany = (id: string) => { setPicked(id); try { sessionStorage.setItem('amini_company', id); } catch { } };
-  const isGuard = role === 'guard', isApplicant = role === 'applicant';
+  const isGuard = role === 'guard', isApplicant = role === 'applicant', isClient = role === 'client';
+  const workName = full.companies.find(c => c.id === workId)?.name;
+  useEffect(() => { setOwner(workName || 'AMINI'); }, [workName]);
   const privileged = role === 'super_admin' || role === 'system_hr';
 
   const change = useCallback(<K extends keyof Data>(key: K, fn: (now: Data[K]) => Data[K]) => setData(d => ({ ...d, [key]: fn(d[key]) })), []);
@@ -129,7 +148,7 @@ const App: React.FC = () => {
   const load = useCallback(async (parts: Array<keyof Data> = ALL) => {
     const id = account?.id;
     if (!id) return;
-    const results = await Promise.all(parts.map(async k => { const p = PARTS[k](role); return [k, p ? await api.get<any[]>(p) : { data: [] }] as [keyof Data, ApiResponse<any[]>]; }));
+    const results = await Promise.all(parts.map(async k => { const p = role === 'client' ? null : PARTS[k](role); return [k, p ? await api.get<any[]>(p) : { data: [] }] as [keyof Data, ApiResponse<any[]>]; }));
     if (who.current !== id) return; // someone else signed in while this was loading
     setData(d => ({ ...d, ...Object.fromEntries(results.filter(([, r]) => r.data).map(([k, r]) => [k, r.data])) }));
     const failed = results.filter(([, r]) => r.error);
@@ -194,13 +213,19 @@ const App: React.FC = () => {
       const before = last; last = r.data;
       if (!before) return;
       if (before.started !== r.data.started) return load();
-      const parts = ALL.filter(k => (r.data!.v[k] || 0) !== (before.v[k] || 0));
+      const changed = Object.keys(r.data.v).filter(k => (r.data!.v[k] || 0) !== (before.v[k] || 0));
+      if (changed.length) window.dispatchEvent(new CustomEvent('amini:changed', { detail: changed }));
+      const parts = ALL.filter(k => changed.includes(k));
       if (parts.length) load(parts);
     };
     look();
     const t = setInterval(look, 20000);
     return () => { off = true; clearInterval(t); };
   }, [account?.id, loading, load]);
+
+  const countUnread = useCallback(() => { if (!account || role === 'applicant' || role === 'system_hr' || (role === 'super_admin' && !workId)) return setUnread(0); api.get<{ n: number }>(`/chat/unread${role === 'super_admin' ? `?company_id=${workId}` : ''}`).then(r => { if (r.data) setUnread(r.data.n); }); }, [account?.id, role, workId]);
+  useEffect(() => { if (!loading) countUnread(); }, [loading, countUnread, tab]);
+  useLive(['chat'], countUnread);
 
   /** Runs a change on the server and only shows it as done once the server has said yes. */
   const act = useCallback(async <T,>(request: Promise<ApiResponse<T>>, done: string | null, after?: (out: T) => void): Promise<boolean> => {
@@ -228,7 +253,7 @@ const App: React.FC = () => {
   const openGuard = useCallback(async (g: { id: string }) => { const r = await api.get<Guard>(`/guards/${g.id}`); if (r.data) setOpenedGuard(r.data); else notify('error', r.error || 'The guard could not be opened.'); }, []);
 
   const findItems = useMemo<FindItem[]>(() => {
-    if (isGuard || isApplicant) return [];
+    if (isGuard || isApplicant || isClient) return [];
     const siteName = new Map(data.sites.map(s => [s.id, s.name])), company = new Map(data.companies.map(c => [c.id, c.name]));
     const jump = (page: string, list: string, q: string) => () => { presetFilter(list, { q }); setTab(page); };
     return [
@@ -237,7 +262,7 @@ const App: React.FC = () => {
       ...(canOpen(role, 'registry') ? data.profiles.map(p => ({ id: p.id, title: p.full_name, detail: [humanize(p.role), p.phone, p.email].filter(Boolean).join(', '), kind: 'Staff' as const, open: jump('registry', 'staff', p.full_name) })) : []),
       ...(canOpen(role, 'companies') ? data.companies.map(c => ({ id: c.id, title: c.name, detail: c.contact_email || '', kind: 'Company' as const, open: jump('companies', 'companies', c.name) })) : []),
     ];
-  }, [companyGuards, data.sites, data.profiles, data.companies, role, openGuard, isGuard, isApplicant]);
+  }, [companyGuards, data.sites, data.profiles, data.companies, role, openGuard, isGuard, isApplicant, isClient]);
 
   // ---- Changes shared by several pages ----
   const lockGuard = (id: string, company: string, notes: string, schedule?: { date: string; location: string }) => act(
@@ -278,7 +303,11 @@ const App: React.FC = () => {
   const mine = role === 'company_admin' ? full.companies.find(c => c.id === companyId) : undefined, today = isoDay();
   const planNote = !mine?.paid_until ? '' : mine.paid_until < today ? `Your AMINI plan ended on ${formatDate(mine.paid_until)}. Contact AMINI to renew it.` : mine.paid_until <= isoDay(Date.now() + 14 * 86400000) ? `Your AMINI plan ends on ${formatDate(mine.paid_until)}.` : '';
 
+  const desk = ['super_admin', 'company_admin', 'operations_manager', 'hr_officer', 'control_room'].includes(role);
+  const companySites = data.sites.filter(s => !workId || s.company_id === workId), hired = companyGuards.filter(g => g.company_id === workId);
   const page = () => {
+    if (isClient) return <ClientPortal tab={getNavItems(role, user).some(p => p.tab === tab) ? tab : 'client-home'} myId={account.id} onNavigate={setTab} />;
+    if (isGuard && tab === 'messages') return <Messages desk={false} myId={account.id} />;
     if (isApplicant || isGuard) {
       if (!me) return loading ? <Loading /> : <div className="panel p-8 text-center"><p>{loadError || 'Your record could not be loaded.'}</p><button type="button" className="btn btn-primary mt-4" onClick={() => load()}>Try again</button></div>;
       const site = data.sites.find(s => s.id === me.current_site_id);
@@ -295,7 +324,12 @@ const App: React.FC = () => {
       <div className="mt-4 flex flex-wrap gap-2">{full.companies.map(c => <button key={c.id} type="button" className="btn btn-secondary" onClick={() => pickCompany(c.id)}>{c.name}</button>)}{!full.companies.length && <button type="button" className="btn btn-primary" onClick={() => setTab('companies')}>Add a company first</button>}</div></section>;
     switch (tab) {
       case 'overview': return <Dashboard guards={companyGuards} sites={data.sites} incidents={incidents} disciplinaryCodes={data.codes} leaveRequests={data.leave} profiles={data.profiles} companies={data.companies} redAlerts={data.alerts} userRole={userRole} loading={loading} onOpenGuard={openGuard} onNavigate={setTab} onBlacklist={blacklist} />;
-      case 'control': return <ControlRoom key={only} role={role} companies={data.companies} companyId={companyId || only || undefined} onOpenGuard={openGuard} onLeaveChanged={() => load(['leave'])} onNavigate={setTab} />;
+      case 'control': return <ControlRoom key={only} role={role} companies={data.companies} companyId={companyId || only || undefined} onOpenGuard={openGuard} onLeaveChanged={() => load(['leave'])} onNavigate={setTab} onMessage={setChatTo} guards={companyGuards} allSites={data.sites} codes={data.codes} unread={unread} onChanged={() => load(['guards', 'records'])} />;
+      case 'messages': return <Messages key={workId} desk={desk} companyId={role === 'super_admin' ? workId : undefined} myId={account.id} />;
+      case 'patrols': return <Patrols key={workId} companyId={workId} />;
+      case 'client-reports': return <ClientReports key={workId} companyId={workId} role={role} guards={hired} codes={data.codes} onChanged={() => load(['records', 'guards'])} />;
+      case 'site-log': return <SiteLog key={workId} companyId={workId} sites={role === 'supervisor' ? companySites.filter(s => s.supervisor_id === account.id) : companySites} />;
+      case 'overtime': return <Overtime key={workId} companyId={workId!} role={role} />;
       case 'ussd': return <UssdDesk guards={companyGuards.filter(g => g.company_id && g.status === 'active')} profiles={data.profiles} sites={data.sites} companies={data.companies} role={role} companyId={companyId} onGuardChanged={patchGuard} />;
       case 'notices': return <Notices notices={data.notices} companies={data.companies} role={role} onPost={(title, content, company) => act(api.post<Announcement>('/announcements', { title, content, company_id: company }), 'Notice posted.', a => change('notices', l => [a, ...l]))} onDelete={id => act(api.delete(`/announcements/${id}`), 'Notice deleted.', () => change('notices', l => l.filter(a => a.id !== id)))} />;
       case 'activity': return <ActivityLog isSuperAdmin={role === 'super_admin'} />;
@@ -308,8 +342,8 @@ const App: React.FC = () => {
       case 'interview-report': return <InterviewReport guards={companyGuards} companyId={companyId || only || undefined} />;
       case 'procurement': return <ProcurementDashboard key={workId} guards={companyGuards} companyId={workId} onGuardChanged={patchGuard} />;
       case 'stock-in': return <StockInPage key={workId} companyId={workId as string} />;
-      case 'operations': return <OperationsEngine guards={companyGuards} sites={data.sites} incidents={incidents} siteReports={siteReports} attendance={data.attendance} disciplinaryCodes={data.codes} currentUser={staffUser} onReportIncident={reportIncident} onAttendance={() => load(['attendance'])} />;
-      case 'roster': return <RosterPage guards={companyGuards} sites={data.sites} currentUser={staffUser} userRole={userRole} />;
+      case 'operations': return <OperationsEngine guards={companyGuards} sites={data.sites} incidents={incidents} siteReports={siteReports} attendance={data.attendance} disciplinaryCodes={data.codes} currentUser={staffUser} onReportIncident={reportIncident} onAttendance={() => load(['attendance'])} onMessage={desk ? setChatTo : undefined} />;
+      case 'roster': return <RosterPage key={workId} guards={companyGuards} sites={companySites} currentUser={staffUser} userRole={userRole} companyId={workId} companyName={workName} leave={data.leave} onChanged={() => load(['guards'])} />;
       case 'tactical-monitor': return <TacticalMonitor sites={data.sites} guards={companyGuards} attendanceLogs={data.attendance} onRefresh={() => load(['attendance'])} />;
       case 'disciplinary': return <DisciplinaryManager guards={companyGuards} profiles={data.profiles} companies={data.companies} incidents={incidents} disciplinaryCodes={data.codes} leaveRequests={data.leave} sites={data.sites} userRole={userRole} companyId={companyId} onUpdateLeaveStatus={decideLeave} onViewGuardAudit={openGuard} onSaveRecord={reportIncident}
         onAddPolicy={p => act(api.post<DisciplinaryCode>('/disciplinary-codes', p), 'Policy added.', c => change('codes', l => [...l, c]))}
@@ -339,14 +373,15 @@ const App: React.FC = () => {
 
   return (
     <NotificationManager>
-      <Layout activeTab={tab} setActiveTab={t => { setIntakeGuard(null); setTab(t); }} userRole={userRole} currentUser={user} companyName={data.companies.find(c => c.id === companyId)?.name} unreadAlertsCount={alertCount} companies={role === 'super_admin' ? full.companies : undefined} company={only} onCompany={pickCompany} onAlerts={() => setTab(canOpen(role, 'control') && role !== 'super_admin' ? 'control' : 'overview')} findItems={findItems}
+      <Layout activeTab={tab} setActiveTab={t => { setIntakeGuard(null); setTab(t); }} userRole={userRole} currentUser={user} companyName={data.companies.find(c => c.id === companyId)?.name} unreadAlertsCount={alertCount} unreadMessages={unread} companies={role === 'super_admin' ? full.companies : undefined} company={only} onCompany={pickCompany} onAlerts={() => setTab(canOpen(role, 'control') && role !== 'super_admin' ? 'control' : 'overview')} findItems={findItems}
         onLogout={() => { api.post('/auth/logout'); signOut(); }}>
-        {loadError && !isGuard && !isApplicant && <div role="alert" className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-900 flex flex-wrap items-center justify-between gap-3"><span>Some information did not load. {loadError}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => load()}>Try again</button></div>}
+        {loadError && !isGuard && !isApplicant && !isClient && <div role="alert" className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-900 flex flex-wrap items-center justify-between gap-3"><span>Some information did not load. {loadError}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => load()}>Try again</button></div>}
         {planNote && <p className="mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200">{planNote}</p>}
         <Suspense fallback={<Loading />}>
           {page()}
           {openedGuard && <ForensicDisclosure guard={openedGuard} incidents={reports} disciplinaryCodes={data.codes} currentUser={user} onClose={() => setOpenedGuard(null)}
             onTerminate={() => { setOpenedGuard(null); load(['guards', 'leave']); }} />}
+          {chatTo && <ChatModal to={chatTo} companyId={role === 'super_admin' ? workId : undefined} myId={account.id} onClose={() => { setChatTo(null); countUnread(); }} />}
         </Suspense>
       </Layout>
     </NotificationManager>

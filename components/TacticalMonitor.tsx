@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { Site, Guard, AttendanceLog } from '../types';
 import { cx, PageHeader } from './ui';
-import { FilterBar, FilteredList, useDataFilter } from './ui/filters';
+import { exportCsv, FilterBar, FilteredList, useDataFilter } from './ui/filters';
 
 interface TacticalMonitorProps {
   sites: Site[];
@@ -50,7 +50,7 @@ const TacticalMonitor: React.FC<TacticalMonitorProps> = ({ sites, guards, attend
   return (
     <div className="space-y-5">
       <PageHeader title="Tactical monitor" description="Check-ins from the last 24 hours, at each guard's own site. Positions on the circle show in or out of the zone, not exact locations." />
-      <FilterBar f={f} showSort placeholder="Search site" />
+      <FilterBar f={f} showSort placeholder="Search site" onExport={() => exportCsv('site-presence', ['Site', 'Guards', 'Present', 'Outside zone', 'Not checked in'], f.filtered.map(s => [s.name, s.activeCount, s.presentCount, s.breachCount, s.missingCount]))} />
       <FilteredList f={f} noun="sites" emptyTitle="No sites to monitor" emptyHint="Sites appear here once they are added.">
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
           {f.rows.map(site => (

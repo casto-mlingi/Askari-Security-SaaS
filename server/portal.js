@@ -42,6 +42,13 @@ portal.get('/chat/threads', CHATTERS, route(async req => {
   // To everyone outside the desk, their own conversation is simply "Control room".
   return rows.map(t => ({ ...t, title: !isDesk(u) && t.kind !== 'site' ? 'Control room' : t.title }));
 }));
+portal.get('/chat/unread', CHATTERS, route(async req => {
+  const u = req.user, c = u.role === 'super_admin' ? companyFor(req, req.query.company_id) : u.company_id;
+  if (!c) return { n: 0 };
+  const own = isDesk(u) ? null : (await mine(u)).map(([k, id]) => `${k}${id}`);
+  return one(`SELECT COUNT(DISTINCT t.id)::int AS n FROM chat_threads t JOIN chat_messages m ON m.thread_id = t.id WHERE t.company_id = $1 AND ($3::text[] IS NULL OR t.kind || t.subject_id = ANY($3)) AND m.sender_id IS DISTINCT FROM $2
+    AND m.created_at > COALESCE((SELECT read_at FROM chat_reads r WHERE r.thread_id = t.id AND r.reader_id = $2), '2000-01-01')`, [c, reader(u), own]);
+}));
 /** Everyone the control room can write to. */
 portal.get('/chat/people', allow(...DESK), route(async req => {
   const c = needCompany(req, req.query.company_id);
@@ -68,6 +75,7 @@ portal.post('/chat/threads/:id', CHATTERS, route(async (req, res) => {
   const t = await thread(req), body = text(req.body?.body, 2000), file = files([req.body?.file_url])[0] || null;
   if (!body && !file) fail(400, 'Write a message first.');
   const m = await say(t, { id: reader(req.user), name: req.user.full_name, role: req.user.role }, body, file);
+  await q('INSERT INTO chat_reads (thread_id, reader_id, read_at) VALUES ($1,$2,now()) ON CONFLICT (thread_id, reader_id) DO UPDATE SET read_at = now()', [t.id, reader(req.user)]); // writing back means it was read
   if (req.body?.sms && isDesk(req.user) && body) {
     const to = t.kind === 'guard' ? await q('SELECT phone FROM guards WHERE id = $1', [t.subject_id]) : t.kind === 'staff' ? await q('SELECT phone FROM profiles WHERE id = $1', [t.subject_id])
       : t.kind === 'site' ? await q("SELECT DISTINCT g.phone FROM attendance_logs a JOIN guards g ON g.id = a.guard_id WHERE a.site_id = $1 AND a.status = 'present' AND a.checked_out_at IS NULL AND a.checked_in_at > now() - interval '16 hours'", [t.subject_id]) : [];

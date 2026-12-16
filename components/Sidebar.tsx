@@ -15,9 +15,10 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
   onClose?: () => void;
+  unread?: number;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, currentUser, collapsed, onToggleCollapsed, onClose }) => {
+const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, currentUser, collapsed, onToggleCollapsed, onClose, unread = 0 }) => {
   const items = getNavItems(userRole, currentUser);
   const groups = items.reduce<Array<{ name: string; items: NavItem[] }>>((all, item) => {
     const last = all[all.length - 1];
@@ -50,6 +51,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, cu
                   {active && <span className="absolute left-0 inset-y-0 w-1 bg-hivis" />}
                   <item.icon className="w-5 h-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className={collapsed ? 'sr-only' : 'grow truncate'}>{item.label}</span>
+                  {item.tab === 'messages' && unread > 0 && <span className={cx('bg-hivis text-slate-900 text-sm font-semibold grid place-items-center', collapsed ? 'absolute top-1 right-2 min-w-5 h-5 rounded-full text-xs' : 'min-w-6 h-6 px-1.5 rounded')}>{unread}</span>}
                   {!collapsed && item.tab === 'notice-board' && notices > 0 && <span className="min-w-6 h-6 px-1.5 rounded bg-hivis text-slate-900 text-sm font-semibold grid place-items-center">{notices}</span>}
                 </button>
               );

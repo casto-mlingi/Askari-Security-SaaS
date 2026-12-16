@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
 import { formatTZS, humanize, notify, PageHeader } from './ui';
-import { DataTable, FilterBar, useDataFilter } from './ui/filters';
+import { DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
  
 type InventoryItem = {
   id: string;
@@ -173,7 +173,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
 
       <section className="space-y-3">
         <h2 className="text-xl">Current stock</h2>
-        <FilterBar f={f} placeholder="Search item" />
+        <FilterBar f={f} placeholder="Search item" onExport={() => exportCsv('stock', ['Item', 'In stock', 'Condition', 'Unit cost', 'Value'], f.filtered.map(i => [i.name, i.stock_quantity, humanize(i.condition), i.cost_per_unit, Number(i.stock_quantity) * Number(i.cost_per_unit)]))} />
         <DataTable f={f} noun="items" rowKey={i => i.id} emptyTitle="No stock yet" emptyHint="Record a delivery above to start." columns={[
           { key: 'name', header: 'Item', sort: 'name', mobile: 'title', cell: i => <span className="font-semibold">{i.name}</span> },
           { key: 'qty', header: 'In stock', sort: 'qty', align: 'right', cell: i => i.stock_quantity },
