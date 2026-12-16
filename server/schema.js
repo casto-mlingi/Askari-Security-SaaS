@@ -111,7 +111,10 @@ export async function ensureSchema() {
   await step('score trigger', 'DROP TRIGGER IF EXISTS trg_adjust_guard_score_on_incident ON disciplinary_records');
   await step('score trigger', 'CREATE TRIGGER trg_adjust_guard_score_on_incident AFTER INSERT ON disciplinary_records FOR EACH ROW EXECUTE PROCEDURE adjust_guard_score_on_incident()');
 
-  await step('standard policies', `INSERT INTO disciplinary_codes (code, label, points) VALUES ('AWOL','Absence without leave',25),('LATE','Late for duty',5),('UNIFORM','Improper uniform',5),('SLEEP','Sleeping on duty',40),('THEFT','Theft or misconduct',100),('OTHER_REPORT','Other report',0) ON CONFLICT DO NOTHING`);
+  // The first version of this table kept a policy's name in "description" and had no "label".
+  await step('policy descriptions', 'ALTER TABLE disciplinary_codes ALTER COLUMN description DROP NOT NULL');
+  await step('policy names', "UPDATE disciplinary_codes SET label = COALESCE(NULLIF(left(description, 150), ''), code) WHERE label IS NULL");
+  await step('standard policies', `INSERT INTO disciplinary_codes (code, label, description, points) SELECT code, label, label, points FROM (VALUES ('AWOL','Absence without leave',25),('LATE','Late for duty',5),('UNIFORM','Improper uniform',5),('SLEEP','Sleeping on duty',40),('THEFT','Theft or misconduct',100),('OTHER_REPORT','Other report',0)) v(code, label, points) WHERE NOT EXISTS (SELECT 1 FROM disciplinary_codes d WHERE d.code = v.code) ON CONFLICT DO NOTHING`);
   await step('site check-in codes', "UPDATE sites SET check_in_code = lpad((1000 + floor(random() * 9000))::int::text, 4, '0') WHERE check_in_code IS NULL");
   // Older stock deliveries were only logged. Give each one an item row so it can be issued.
   await step('stock items from old deliveries', `
