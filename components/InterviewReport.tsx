@@ -52,6 +52,8 @@ const InterviewReport: React.FC<InterviewReportProps> = ({ guards, companyId }) 
     ],
   });
   const passed = f.filtered.filter(l => l.outcome === 'passed').length;
+  // Ending a contract is logged here too, but it is not an interview, so it stays out of the figures.
+  const held = f.filtered.filter(l => l.outcome !== 'terminated'), ended = f.filtered.length - held.length;
   const failed = f.filtered.filter(l => l.outcome === 'failed').length;
   const columns: Column<InterviewLog>[] = [
     { key: 'name', header: 'Applicant', sort: 'name', mobile: 'title', cell: l => <div className="flex items-center gap-3"><Initial name={nameOf(l)} /><div><p className="font-semibold">{nameOf(l)}</p>{l.guard_nida && <p className="text-sm text-slate-600 tabular-nums">{l.guard_nida}</p>}</div></div> },
@@ -65,10 +67,10 @@ const InterviewReport: React.FC<InterviewReportProps> = ({ guards, companyId }) 
     <div className="space-y-5">
       <PageHeader title="Interview report" description="Results of every recorded interview. The figures follow your filters." />
       <StatStrip items={[
-        { label: 'Interviews', value: f.filtered.length },
+        { label: 'Interviews', value: held.length, note: ended ? `${ended} ended ${ended === 1 ? 'contract is' : 'contracts are'} not counted` : undefined },
         { label: 'Passed', value: passed },
         { label: 'Failed', value: failed },
-        { label: 'Pass rate', value: f.filtered.length ? `${Math.round((passed / f.filtered.length) * 100)}%` : '0%' },
+        { label: 'Pass rate', value: held.length ? `${Math.round((passed / held.length) * 100)}%` : 'None yet' },
       ]} />
       <FilterBar f={f} placeholder="Search applicant, reason or notes" onExport={() => exportCsv('interviews', ['Guard ID', 'Guard name', 'Outcome', 'Reason', 'Interview date', 'Notes', 'Contract', 'Created'], f.filtered.map(l => [l.guard_id, nameOf(l), statusLabel(l.outcome), reasonOf(l), formatDate(l.interview_date), notesOf(l), l.deployment_contract_url, formatDate(l.created_at)]))} />
       <DataTable f={f} columns={columns} rowKey={l => l.id || `${l.guard_id}-${l.created_at}`} noun="interviews" emptyTitle="No interviews recorded" emptyHint="Results appear here after an interview is completed in Vetting." />

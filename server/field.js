@@ -268,7 +268,9 @@ field.get('/admin/alerts/high-incidents', allow('super_admin', 'system_hr'), rou
   LEFT JOIN LATERAL (SELECT formal_report, incident_code FROM disciplinary_records d WHERE d.guard_id = g.id AND penalty_points > 0 ORDER BY created_at DESC LIMIT 1) l ON true ORDER BY a.n DESC, a.last DESC`)));
 
 // ---- Points policy ----
-field.get('/disciplinary-codes', route(async req => (isPrivileged(req.user) ? q('SELECT * FROM disciplinary_codes ORDER BY label') : q('SELECT * FROM disciplinary_codes WHERE company_id IS NULL OR company_id = $1 ORDER BY label', [req.user.company_id]))));
+// Sorted here, not in the query: an older database that has no "label" column still shows its policies, by description.
+field.get('/disciplinary-codes', route(async req => (await q(`SELECT * FROM disciplinary_codes${isPrivileged(req.user) ? '' : ' WHERE company_id IS NULL OR company_id = $1'}`, isPrivileged(req.user) ? [] : [req.user.company_id]))
+  .map(c => ({ ...c, label: c.label || c.description || c.code })).sort((a, b) => a.label.localeCompare(b.label))));
 const POLICY = ['super_admin', 'system_hr', 'company_admin', 'hr_officer'];
 const pointsOf = v => { const n = Math.abs(Math.round(Number(v))); return Number.isFinite(n) && n <= 100 ? n : fail(400, 'Points must be from 0 to 100.'); };
 field.post('/disciplinary-codes', allow(...POLICY), route(async (req, res) => {

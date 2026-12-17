@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { fail, isUuid, one, q, route, text, tx, uuidOrNull } from "./db.js";
 import { roomForGuard } from './company.js';
 import { allow, companyFor, emailTaken, forgetAccount, isPrivileged, isSelfOnly, record, requireAuth, setPassword, hashPin } from './auth.js';
+import { READINESS } from './schema.js';
 
 export const guards = Router();
 guards.use(requireAuth);
@@ -125,11 +126,7 @@ guards.get('/guards/:id/guarantors', route(async req => (await withDetails([(awa
 guards.get('/guards/:id/education_records', route(async req => (await withDetails([(await load(req)).g], req.user))[0].education_history));
 
 async function refreshReadiness(t, id) {
-  await t.q(`UPDATE guards g SET readiness_score = GREATEST(1,
-      (CASE WHEN g.full_name <> '' AND g.nida_number IS NOT NULL AND g.phone IS NOT NULL AND g.dob IS NOT NULL THEN 25 ELSE 0 END)
-    + (CASE WHEN EXISTS (SELECT 1 FROM education_records e WHERE e.guard_id = g.id) THEN 25 ELSE 0 END)
-    + (CASE WHEN (SELECT COUNT(*) FROM guarantors x WHERE x.guard_id = g.id) >= 2 THEN 25 ELSE 0 END)
-    + (CASE WHEN COALESCE(g.application_letter_url, g.nida_front_url, g.birth_cert_url, g.residence_letter_url, g.medical_report_url, g.police_clearance_url, g.cv_url, g.passport_photo_url) IS NOT NULL THEN 25 ELSE 0 END)) WHERE g.id = $1`, [id]);
+  await t.q(`UPDATE guards g SET readiness_score = ${READINESS} WHERE g.id = $1`, [id]);
 }
 
 const LEVELS = new Set(['primary', 'secondary', 'advanced', 'nta4_5', 'military', 'college', 'university']);

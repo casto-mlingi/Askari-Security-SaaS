@@ -62,12 +62,13 @@ export const StatusBadge: React.FC<{ status?: string | null }> = ({ status }) =>
 );
 
 export const PageHeader: React.FC<{ title: string; description?: string; children?: React.ReactNode }> = ({ title, description, children }) => (
-  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-x-6 gap-y-3">
-    <div className="min-w-0">
+  <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+    {/* The buttons move under the title before the title gets squeezed. */}
+    <div className="grow basis-0 min-w-[min(100%,17rem)]">
       <h1 className="text-[1.75rem] text-slate-900">{title}</h1>
       {description && <p className="text-[15px] text-slate-600 mt-0.5 max-w-prose">{description}</p>}
     </div>
-    {children && <div className="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end sm:max-w-[70%] lg:max-w-[78%]">{children}</div>}
+    {children && <div className="flex flex-wrap items-center gap-2 max-w-full">{children}</div>}
   </div>
 );
 

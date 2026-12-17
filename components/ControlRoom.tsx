@@ -151,7 +151,7 @@ const ControlRoom: React.FC<{ role: string; companies: Company[]; companyId?: st
 
       <StatStrip items={[
         { label: isToday ? 'On post now' : 'Came to work', value: isToday ? count('on_post') : count('on_post', 'finished'), note: needed ? `${needed} guards needed over the day` : 'Set how many guards each site needs' },
-        { label: 'Short of guards', value: gaps, note: gaps ? 'Places with nobody down for them' : 'Every place has someone', alert: gaps > 0 },
+        { label: 'Short of guards', value: gaps, note: gaps ? 'Places with nobody down for them' : needed ? 'Every place has someone' : 'Guards needed is not set yet', alert: gaps > 0 },
         { label: 'Late or missing', value: count('late', 'no_show', 'absent'), note: `${count('expected')} still expected`, alert: count('late', 'no_show', 'absent') > 0 },
         { label: 'Free guards', value: desk ? board.free.length : sites.length, note: desk ? 'No shift and no leave that day' : 'Sites you run' },
       ]} />

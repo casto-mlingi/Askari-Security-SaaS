@@ -96,6 +96,13 @@ const baseColumns = def => splitColumns(def.slice(def.indexOf('(') + 1, -1)).fil
 /** What this database refused at the last start. Shown on the System page. */
 export const refused = [];
 
+/** How complete an application is: a quarter each for personal details, education, two referees and the seven required documents. */
+export const READINESS = `GREATEST(1,
+      (CASE WHEN g.full_name <> '' AND g.nida_number IS NOT NULL AND g.phone IS NOT NULL AND g.dob IS NOT NULL THEN 25 ELSE 0 END)
+    + (CASE WHEN EXISTS (SELECT 1 FROM education_records e WHERE e.guard_id = g.id) THEN 25 ELSE 0 END)
+    + (CASE WHEN (SELECT COUNT(*) FROM guarantors x WHERE x.guard_id = g.id) >= 2 THEN 25 ELSE 0 END)
+    + round(25.0 * num_nonnulls(${['passport_photo_url', 'nida_front_url', 'birth_cert_url', 'application_letter_url', 'police_clearance_url', 'cv_url', 'residence_letter_url'].map(c => `NULLIF(g.${c}, '')`).join(', ')}) / 7)::int)`;
+
 export async function ensureSchema() {
   let skipped = 0;
   const step = async (label, sql) => { try { await q(sql); } catch (e) { skipped++; refused.push({ step: label, reason: e.message }); console.warn(`[schema] skipped ${label}: ${e.message}`); } };
@@ -142,6 +149,8 @@ export async function ensureSchema() {
   // The first version of this table kept a policy's name in "description" and had no "label".
   await step('policy descriptions', 'ALTER TABLE disciplinary_codes ALTER COLUMN description DROP NOT NULL');
   await step('policy names', "UPDATE disciplinary_codes SET label = COALESCE(NULLIF(left(description, 150), ''), code) WHERE label IS NULL");
+  // Scores saved earlier counted one document as all of them.
+  await step('application scores', `UPDATE guards g SET readiness_score = ${READINESS} WHERE g.readiness_score IS DISTINCT FROM ${READINESS}`);
   // These two rules keep linked records in step however a guard or site is changed: by a person, by USSD, or by a score.
   await step('employment function', `
     CREATE OR REPLACE FUNCTION amini_guard_sync() RETURNS trigger AS $$
