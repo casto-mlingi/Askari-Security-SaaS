@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, KeyRound, LogOut, Menu, Search } from 'lucide-react';
-import { UserRole, Profile, Guard } from '../types';
+import { Company, UserRole, Profile, Guard } from '../types';
 import Sidebar from './Sidebar';
 import MobileNav from './MobileNav';
 import DBStatus from './DBStatus';
@@ -18,11 +18,16 @@ interface LayoutProps {
   companyName?: string;
   currentUser?: Profile | Guard | null;
   unreadAlertsCount?: number;
+  unreadMessages?: number;
   onAlerts?: () => void;
   findItems?: FindItem[];
+  /** Given to a super admin, who can look at one company or all of them. */
+  companies?: Company[];
+  company?: string;
+  onCompany?: (id: string) => void;
 }
 
-const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, onAlerts, findItems = [] }) => {
+const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, userRole, onLogout, companyName, currentUser, unreadAlertsCount = 0, unreadMessages = 0, onAlerts, findItems = [], companies, company = '', onCompany }) => {
   const [drawer, setDrawer] = useState(false);
   const [finding, setFinding] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -30,7 +35,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
   const main = useRef<HTMLElement>(null);
   const applicant = isApplicantUser(currentUser);
   const guard = isActiveGuard(currentUser);
-  const staff = !applicant && !guard;
+  const client = String(userRole || '') === 'client';
+  const staff = !applicant && !guard && !client;
 
   const go = (tab: string) => { setActiveTab(tab); setDrawer(false); };
   useEffect(() => { main.current?.scrollTo(0, 0); }, [activeTab]);
@@ -53,12 +59,12 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
   return (
     <div className="flex h-dvh bg-background overflow-hidden">
       <div className={cx('hidden lg:block shrink-0 transition-[width] duration-150', collapsed ? 'w-16' : 'w-60')}>
-        <Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} collapsed={collapsed}
+        <Sidebar unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed(c => { try { localStorage.setItem('amini_nav_collapsed', c ? '0' : '1'); } catch { } return !c; })} />
       </div>
       {drawer && (
         <div className="lg:hidden fixed inset-0 z-[110] flex">
-          <div className="w-72 max-w-[85vw] h-full"><Sidebar activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} onClose={() => setDrawer(false)} /></div>
+          <div className="w-72 max-w-[85vw] h-full"><Sidebar unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser} onClose={() => setDrawer(false)} /></div>
           <button type="button" aria-label="Close menu" className="grow bg-slate-950/50" onClick={() => setDrawer(false)} />
         </div>
       )}
@@ -66,7 +72,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
       <div className="flex flex-col grow min-w-0">
         <header className="h-16 shrink-0 bg-white border-b border-slate-200 flex items-center gap-2 px-3 sm:px-5 lg:px-8 z-20">
           <button type="button" onClick={() => setDrawer(true)} className="btn btn-ghost btn-icon lg:hidden text-slate-700!" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
-          <p className="font-display font-semibold text-lg text-slate-900 truncate grow">{heading}</p>
+          {companies && companies.length > 1 ? <div className="grow min-w-0"><select aria-label="Company to show" className="max-w-full h-10 pr-8 pl-2 -ml-2 rounded-lg bg-transparent font-display font-semibold text-lg text-slate-900 truncate hover:bg-slate-100 cursor-pointer" value={company} onChange={e => onCompany?.(e.target.value)}><option value="">All companies</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            : <p className="font-display font-semibold text-lg text-slate-900 truncate grow">{companies?.length === 1 ? companies[0].name : heading}</p>}
           {staff && <button type="button" onClick={() => setFinding(true)} className="hidden md:flex items-center gap-2 h-10 w-64 px-3 rounded-lg border border-slate-300 text-slate-600 text-[15px] hover:border-slate-400">
             <Search className="w-[18px] h-[18px]" aria-hidden="true" /><span className="grow text-left">Find anything</span><kbd className="text-xs font-sans text-slate-500 border border-slate-300 rounded px-1.5 py-0.5">Ctrl K</kbd>
           </button>}
@@ -83,7 +90,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, user
         <main ref={main} className="grow overflow-y-auto overflow-x-hidden px-4 sm:px-5 lg:px-8 py-5 lg:py-7">
           <div className="max-w-[90rem] mx-auto">{children}</div>
         </main>
-        <MobileNav activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser || null} onOpenMenu={() => setDrawer(true)} />
+        <MobileNav unread={unreadMessages} activeTab={activeTab} setActiveTab={go} userRole={userRole} currentUser={currentUser || null} onOpenMenu={() => setDrawer(true)} />
       </div>
       {changingPassword && <PasswordModal onClose={() => setChangingPassword(false)} />}
       {finding && <QuickFind items={found} onClose={() => setFinding(false)} />}

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
 import { formatTZS, humanize, notify, PageHeader } from './ui';
-import { DataTable, FilterBar, useDataFilter } from './ui/filters';
+import { DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
  
 type InventoryItem = {
   id: string;
@@ -47,7 +47,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
     } catch {}
   }, [rows, storageKey]);
  
-  useEffect(() => { api.get<InventoryItem[]>('/inventory/items').then(r => { if (r.data) setItems(r.data); else notify('error', r.error || 'Stock did not load.'); }); }, [companyId]);
+  useEffect(() => { api.get<InventoryItem[]>(`/inventory/items${companyId ? `?company_id=${companyId}` : ''}`).then(r => { if (r.data) setItems(r.data); else notify('error', r.error || 'Stock did not load.'); }); }, [companyId]);
   const grandTotal = useMemo(() => {
     return rows.reduce((sum, r) => sum + ((Number(r.qty) || 0) * (Number(r.unitCost) || 0)), 0);
   }, [rows]);
@@ -65,7 +65,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
     const bad = filled.find(r => !r.name || !Number.isInteger(r.qty) || r.qty < 1 || r.unitCost < 0);
     if (bad) return setErrorMessage(`Row ${bad.row}: ${!bad.name ? 'enter the item name' : bad.unitCost < 0 ? 'the cost cannot be below 0' : 'the quantity must be a whole number above 0'}.`);
     setIsSyncing(true);
-    const r = await api.post<{ items: InventoryItem[] }>('/inventory/stock-in', { items: filled.map(({ name, qty, unitCost, condition }) => ({ name, qty, unitCost, condition })) });
+    const r = await api.post<{ items: InventoryItem[] }>('/inventory/stock-in', { company_id: companyId, items: filled.map(({ name, qty, unitCost, condition }) => ({ name, qty, unitCost, condition })) });
     setIsSyncing(false);
     if (!r.data) return setErrorMessage(r.error || 'The delivery was not saved. Your rows are still here.');
     const saved = new Map(r.data.items.map(i => [i.id, i]));
@@ -173,7 +173,7 @@ const StockInPage: React.FC<StockInProps> = ({ companyId }) => {
 
       <section className="space-y-3">
         <h2 className="text-xl">Current stock</h2>
-        <FilterBar f={f} placeholder="Search item" />
+        <FilterBar f={f} placeholder="Search item" onExport={() => exportCsv('stock', ['Item', 'In stock', 'Condition', 'Unit cost', 'Value'], f.filtered.map(i => [i.name, i.stock_quantity, humanize(i.condition), i.cost_per_unit, Number(i.stock_quantity) * Number(i.cost_per_unit)]))} />
         <DataTable f={f} noun="items" rowKey={i => i.id} emptyTitle="No stock yet" emptyHint="Record a delivery above to start." columns={[
           { key: 'name', header: 'Item', sort: 'name', mobile: 'title', cell: i => <span className="font-semibold">{i.name}</span> },
           { key: 'qty', header: 'In stock', sort: 'qty', align: 'right', cell: i => i.stock_quantity },

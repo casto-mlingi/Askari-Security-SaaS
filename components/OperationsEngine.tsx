@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { Guard, Site, DisciplinaryCode, IncidentReport, Profile, AttendanceLog } from '../types';
-import FileUploader from './FileUploader';
-import { analyzeIncident } from '../services/ai';
+import IncidentForm from './IncidentForm';
+import { ChatKind } from './Chat';
+import { locate } from '../utils/locate';
 import { api, fileUrl } from '../services/api';
 import ForensicDisclosure from './ForensicDisclosure';
 import AvatarImage from './AvatarImage';
-import { AlertTriangle, Zap } from 'lucide-react';
-import { Badge, formatDate, formatTime, Initial, Modal, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { AlertTriangle } from 'lucide-react';
+import { Badge, formatDate, formatTime, Initial, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 
 interface OperationsEngineProps {
@@ -19,6 +20,7 @@ interface OperationsEngineProps {
   onAttendance: () => void;
   disciplinaryCodes: DisciplinaryCode[];
   currentUser?: Profile;
+  onMessage?: (to: { kind: ChatKind; id: string; title: string }) => void;
 }
 
 const OperationsEngine: React.FC<OperationsEngineProps> = ({
@@ -31,33 +33,25 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
   onAttendance,
   disciplinaryCodes,
   currentUser,
+  onMessage,
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedGuardId, setSelectedGuardId] = useState<string>('');
   const [panelTab, setPanelTab] = useState<'operations' | 'incidents' | 'reports'>('operations');
   const [detailGuard, setDetailGuard] = useState<Guard | null>(null);
 
-  // Incident Form State
-  const [incidentCode, setIncidentCode] = useState('');
-  const [incidentNotes, setIncidentNotes] = useState(''); // Formal notes
-  const [roughNotes, setRoughNotes] = useState(''); // Input for AI
-  const [evidence1, setEvidence1] = useState('');
-  const [evidence2, setEvidence2] = useState('');
-  const [evidence3, setEvidence3] = useState('');
-  const [selectedSiteId, setSelectedSiteId] = useState('');
-
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [clocking, setClocking] = useState('');
+  const supervisor = currentUser?.role === 'supervisor';
   const activeGuards = useMemo(() => {
     const base = guards
       .filter(g => String((g as any)?.status || '').toLowerCase() === 'active')
       .filter(g => (typeof g.performance_score === 'number' ? g.performance_score : 0) > 5);
-    if (currentUser?.role === 'supervisor') {
+    if (supervisor) {
       const allowedSiteIds = new Set(sites.filter(s => s.supervisor_id === currentUser.id).map(s => s.id));
       return base.filter(g => g.current_site_id && allowedSiteIds.has(g.current_site_id));
     }
     return base;
-  }, [guards, sites, currentUser]);
+  }, [guards, sites, currentUser, supervisor]);
   const incidentByGuard = useMemo(() => {
     return activeGuards.map(g => {
       const items = incidents.filter(i => i.guard_id === g.id);
@@ -68,49 +62,23 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
     });
   }, [incidents, activeGuards]);
 
-  const handleAnalyze = async () => {
-    if (!roughNotes) return;
-    setIsAnalyzing(true);
-    try {
-      const r = await analyzeIncident(roughNotes, disciplinaryCodes.map(c => ({ code: c.code, label: c.label, points: c.points })));
-      if (disciplinaryCodes.some(c => c.code === r.recommended_code)) setIncidentCode(r.recommended_code);
-      setIncidentNotes(String(r.formal_notes || roughNotes));
-    } catch (e: any) { notify('error', e.message); }
-    setIsAnalyzing(false);
-  };
-
-  const handleSubmit = async () => {
-    if (isSyncing) return;
-    const photos = [evidence1, evidence2, evidence3].filter(Boolean);
-    setIsSyncing(true);
-    const ok = await onReportIncident(selectedGuardId, { code: incidentCode, notes: incidentNotes + (photos.length > 1 ? `\n\nMore photos: ${photos.slice(1).join(', ')}` : ''), evidence_url: photos[0], site_id: selectedSiteId || undefined });
-    setIsSyncing(false);
-    if (!ok) return; // keep what was typed, so nothing has to be written twice
-    setIsModalOpen(false);
-    resetForm();
-  };
   const latest = useMemo(() => { const m = new Map<string, AttendanceLog>(); attendance.filter(a => a.status === 'present').forEach(a => { if (!m.has(a.guard_id)) m.set(a.guard_id, a); }); return m; }, [attendance]);
   const onPost = (g: Guard) => { const a = latest.get(g.id); return a && !a.checked_out_at ? a : undefined; };
   const clock = async (g: Guard) => {
-    const r = await api.post(onPost(g) ? '/ops/attendance/checkout' : '/ops/attendance', { guard_id: g.id });
+    const out = !!onPost(g);
+    setClocking(g.id);
+    // A supervisor records attendance only while standing at the site.
+    const here = supervisor ? await locate() : {};
+    if (!here) return setClocking('');
+    const r = await api.post<AttendanceLog>(out ? '/ops/attendance/checkout' : '/ops/attendance', { guard_id: g.id, ...here });
+    setClocking('');
     if (r.error) return notify('error', r.error);
-    notify('success', `${g.full_name} is checked ${onPost(g) ? 'out' : 'in'}.`); onAttendance();
-  };
-
-  const resetForm = () => {
-    setSelectedGuardId('');
-    setIncidentCode('');
-    setIncidentNotes('');
-    setRoughNotes('');
-    setEvidence1('');
-    setEvidence2('');
-    setEvidence3('');
-    setSelectedSiteId('');
+    notify('success', `${g.full_name} is checked ${out ? 'out' : 'in'}.`); onAttendance();
   };
   const siteName = (g?: Guard) => sites.find(x => x.id === g?.current_site_id)?.name || 'Unassigned';
   const codeLabel = (code?: string) => disciplinaryCodes.find(c => c.code === code)?.label || 'Other report';
   const openGuard = async (g: Guard) => { const res = await api.get<Guard>(`/guards/${g.id}`); if (res.data) setDetailGuard(res.data); else notify('error', res.error || 'The file did not open.'); };
-  const report = (g?: Guard) => { setSelectedGuardId(g?.id || ''); setSelectedSiteId(g?.current_site_id || ''); setIsModalOpen(true); };
+  const report = (g?: Guard) => { setSelectedGuardId(g?.id || ''); setIsModalOpen(true); };
 
   type Row = (typeof incidentByGuard)[number];
   const roster = useDataFilter<Row>(incidentByGuard, {
@@ -136,7 +104,7 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
     { key: 'post', header: 'Checked in', cell: r => { const a = onPost(r.guard); return a ? <Badge tone="good">{`Since ${formatTime(a.checked_in_at)}`}</Badge> : <span className="text-slate-600">No</span>; } },
     { key: 'incidents', header: 'Incidents', sort: 'incidents', align: 'right', cell: r => r.count },
     { key: 'score', header: 'Score', sort: 'score', cell: r => <ScoreBar value={r.guard.performance_score} /> },
-    { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: r => <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" onClick={() => clock(r.guard)}>{onPost(r.guard) ? 'Check out' : 'Check in'}</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => report(r.guard)}>Report</button></div> },
+    { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: r => <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" disabled={!!clocking} onClick={() => clock(r.guard)}>{clocking === r.guard.id ? 'Finding you' : onPost(r.guard) ? 'Check out' : 'Check in'}</button>{onMessage && !supervisor && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onMessage({ kind: 'guard', id: r.guard.id, title: r.guard.full_name })}>Message</button>}<button type="button" className="btn btn-secondary btn-sm" onClick={() => report(r.guard)}>Report</button></div> },
   ];
 
   const known = useMemo(() => incidents.filter(i => guards.some(g => g.id === i.guard_id)), [incidents, guards]);
@@ -168,7 +136,7 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Operations" description="Your guards, who is checked in, and what happened on site.">
+      <PageHeader title="Operations" description={supervisor ? 'Check guards in and out while you are at their site, and report what happened.' : 'Your guards, who is checked in, and what happened on site.'}>
         <button type="button" className="btn btn-primary" onClick={() => report()}><AlertTriangle className="w-4 h-4" />Report incident</button>
       </PageHeader>
       <Tabs label="Operations section" value={panelTab} onChange={setPanelTab} items={[{ id: 'operations', label: 'Guards', count: activeGuards.length }, { id: 'incidents', label: 'Incidents', count: known.length }, { id: 'reports', label: 'Site reports', count: siteReports.length }]} />
@@ -189,40 +157,7 @@ const OperationsEngine: React.FC<OperationsEngineProps> = ({
         <DataTable f={log} columns={logColumns} rowKey={i => i.id} noun="incidents" emptyTitle="No incidents recorded" />
       </>}
 
-      {isModalOpen && (
-        <Modal title="Report incident" size="md" onClose={() => setIsModalOpen(false)} footer={<>
-          <button type="button" className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={isSyncing || !selectedGuardId || !incidentCode || !incidentNotes} onClick={handleSubmit}>{isSyncing ? 'Saving' : 'Save incident'}</button>
-        </>}>
-          <div className="space-y-5">
-            <div className="grid sm:grid-cols-2 gap-4">
-              <label className="block"><span className="field-label">Guard</span><select className="field" value={selectedGuardId} onChange={e => { setSelectedGuardId(e.target.value); const g = guards.find(x => x.id === e.target.value); if (g?.current_site_id) setSelectedSiteId(g.current_site_id); }}><option value="">Choose a guard</option>{activeGuards.map(g => <option key={g.id} value={g.id}>{g.full_name}</option>)}</select></label>
-              <label className="block"><span className="field-label">Site</span><select className="field" value={selectedSiteId} onChange={e => setSelectedSiteId(e.target.value)}><option value="">Choose a site</option>{sites.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-            </div>
-            <div>
-              <label className="block"><span className="field-label">What happened?</span><textarea rows={3} className="field" placeholder="Guard found asleep at the gate at 03:00" value={roughNotes} onChange={e => setRoughNotes(e.target.value)} /></label>
-              <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={!roughNotes || isAnalyzing} onClick={handleAnalyze}><Zap className="w-4 h-4" />{isAnalyzing ? 'Writing the report' : 'Write the report with AI'}</button>
-            </div>
-            <label className="block"><span className="field-label">Incident type</span><select className="field" value={incidentCode} onChange={e => setIncidentCode(e.target.value)}><option value="">Choose a type</option>{disciplinaryCodes.map(c => <option key={c.code} value={c.code}>{c.label} ({c.points} points)</option>)}</select></label>
-            <label className="block"><span className="field-label">Formal report</span><textarea rows={4} className="field" value={incidentNotes} onChange={e => setIncidentNotes(e.target.value)} /></label>
-            <div>
-              <p className="field-label">Photos, if you have them</p>
-              <div className="grid grid-cols-3 gap-3">
-                <FileUploader label="Main" fileUrl={evidence1} onUpload={setEvidence1} onRemove={() => setEvidence1('')} className="!h-28" />
-                <FileUploader label="Wider view" fileUrl={evidence2} onUpload={setEvidence2} onRemove={() => setEvidence2('')} className="!h-28" />
-                <FileUploader label="Extra" fileUrl={evidence3} onUpload={setEvidence3} onRemove={() => setEvidence3('')} className="!h-28" />
-              </div>
-            </div>
-            {selectedGuardId && <div className="border-t border-slate-200 pt-4">
-              <h3 className="text-base mb-1">Earlier incidents</h3>
-              <ul className="divide-y divide-slate-200 text-[15px]">
-                {incidents.filter(i => i.guard_id === selectedGuardId).slice(0, 3).map(i => <li key={i.id} className="py-2 flex justify-between gap-3"><span>{codeLabel(i.code)}, {formatDate(i.created_at)}</span><span className="tabular-nums">−{i.penalty_points || 0}</span></li>)}
-                {!incidents.some(i => i.guard_id === selectedGuardId) && <li className="py-2 text-slate-600">None recorded</li>}
-              </ul>
-            </div>}
-          </div>
-        </Modal>
-      )}
+      {isModalOpen && <IncidentForm guards={activeGuards} sites={sites} codes={disciplinaryCodes} guardId={selectedGuardId} onClose={() => setIsModalOpen(false)} onSave={onReportIncident} />}
       {detailGuard && <ForensicDisclosure guard={detailGuard} incidents={incidents} disciplinaryCodes={disciplinaryCodes} onClose={() => setDetailGuard(null)} />}
     </div>
   );

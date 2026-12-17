@@ -25,6 +25,7 @@ Guard company management: hiring, sites, shifts, the control room, incidents and
 | `ALLOWED_ORIGINS` | | Extra website addresses, separated by commas |
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `ALERT_EMAIL` | | Email for incidents and server errors |
 | `OPENROUTER_API_KEY`, `ACTIVE_MODEL` | | AI help. Keep the key here, never in a `VITE_` setting |
+| `USSD_CODE` | for patrols | The code guards dial, such as `*384*1234#`. It is written in the awake-check SMS |
 | `USSD_KEY` | for USSD | Secret word in the USSD address, at least 16 letters |
 | `AT_USERNAME`, `AT_API_KEY`, `AT_SENDER_ID` | for SMS | Africa's Talking |
 | `APP_TIMEZONE` | | `Africa/Dar_es_Salaam` unless changed |
@@ -34,6 +35,7 @@ The website is built with `VITE_API_URL` (default `https://api.amini.co.tz`).
 ## USSD
 
 Give your provider this callback: `https://api.amini.co.tz/api/ussd/<USSD_KEY>`.
+For SMS replies to awake checks: `https://api.amini.co.tz/api/patrol/sms/<USSD_KEY>`.
 It accepts a form post with `sessionId`, `phoneNumber` and `text`, and answers in plain text that starts with `CON` or `END`.
 Try every menu first on the USSD phones page.
 

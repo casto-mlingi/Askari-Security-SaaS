@@ -111,7 +111,7 @@ const Dashboard: React.FC<DashboardProps> = ({ guards, sites, incidents, discipl
       )}
 
       <StatStrip items={[
-        { label: 'Active guards', value: active.length, note: unassigned ? `${unassigned} not assigned to a site` : 'All assigned to a site' },
+        { label: 'Active guards', value: active.length, note: unassigned ? `${unassigned} not assigned to a site` : active.length ? 'All assigned to a site' : 'Nobody is hired yet. Start in Vetting' },
         { label: 'Sites covered', value: <>{coverage.length - withGaps.length}<span className="text-slate-500 text-xl"> / {coverage.length}</span></>, note: 'Guards and supervisor in place', alert: withGaps.length > 0 && withGaps.length === coverage.length },
         { label: 'Incidents', value: inPeriod.current.length, note: change === 0 ? 'Same as the period before' : `${Math.abs(change)} ${change > 0 ? 'more' : 'fewer'} than the period before` },
         { label: 'Leave to decide', value: pendingLeave, note: pendingLeave ? 'Waiting for an answer' : 'Nothing waiting' },

@@ -2,7 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { Guard, IncidentReport, DisciplinaryCode, Site, LeaveRequest, Profile, Company } from '../types';
 import { suggestDisciplinaryPolicy, generateFormalDisciplinaryRecord } from '../services/ai';
-import { ConfirmModal, formatDate, Initial, Modal, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { Badge, ConfirmModal, formatDate, Initial, Modal, notify, PageHeader, ScoreBar, StatusBadge, statusLabel, Tabs } from './ui';
+import { LEAVE_KIND, LeaveChecks } from './leave';
 import { Column, DataTable, exportCsv, FilterBar, useDataFilter } from './ui/filters';
 import PickPerson from './ui/PickPerson';
 
@@ -85,16 +86,16 @@ const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({ guards, profi
   const leave = useDataFilter<LeaveRequest>(leaveRequests, {
     id: 'leave',
     search: r => `${guardById.get(r.guard_id)?.full_name || ''} ${r.reason}`,
-    facets: [{ key: 'status', label: 'Status', get: r => r.status, format: statusLabel, order: ['pending', 'approved', 'rejected'] }, { key: 'type', label: 'Type', get: r => r.type, format: v => (v === 'long' ? 'Long leave' : 'Short leave') }],
+    facets: [{ key: 'status', label: 'Status', get: r => r.status, format: statusLabel, order: ['pending', 'approved', 'rejected'] }, { key: 'level', label: 'Level', get: r => r.level || 'normal', format: v => (v === 'critical' ? 'Critical' : 'Not critical') }, { key: 'type', label: 'Kind', get: r => r.category || 'other', format: v => LEAVE_KIND[v] || v }, { key: 'auto', label: 'Answered by', get: r => (r.status === 'pending' ? undefined : r.is_auto ? 'rule' : 'person'), format: v => (v === 'rule' ? 'The rules' : 'A person') }],
     date: { label: 'Start date', get: r => r.start_date },
     sorts: [{ key: 'start', label: 'Start date', get: r => r.start_date }, { key: 'guard', label: 'Guard', get: r => guardById.get(r.guard_id)?.full_name }],
   });
   const leaveColumns: Column<LeaveRequest>[] = [
     { key: 'guard', header: 'Guard', sort: 'guard', mobile: 'title', cell: r => <div className="flex items-center gap-3"><Initial name={guardById.get(r.guard_id)?.full_name} /><span className="font-semibold">{guardById.get(r.guard_id)?.full_name || 'Unknown guard'}</span></div> },
-    { key: 'type', header: 'Type', cell: r => (r.type === 'long' ? 'Long leave' : 'Short leave') },
+    { key: 'type', header: 'Type', cell: r => <span className="flex flex-wrap gap-1.5 items-center">{LEAVE_KIND[r.category || 'other']}{r.level === 'critical' && <Badge tone="bad">Critical</Badge>}</span> },
     { key: 'dates', header: 'Dates', sort: 'start', cell: r => `${formatDate(r.start_date)} to ${formatDate(r.end_date)}` },
-    { key: 'reason', header: 'Reason', className: 'max-w-xs', cell: r => r.reason },
-    { key: 'status', header: 'Status', cell: r => <StatusBadge status={r.status} /> },
+    { key: 'reason', header: 'Reason', className: 'max-w-sm', cell: r => <div>{r.reason}{r.status === 'pending' && <LeaveChecks checks={r.checks} />}</div> },
+    { key: 'status', header: 'Status', cell: r => <div><StatusBadge status={r.status} />{r.is_auto && <span className="block text-sm text-slate-600">by the rules</span>}</div> },
     { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: r => r.status === 'pending' && <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" onClick={() => onUpdateLeaveStatus(r.id, 'rejected')}>Reject</button><button type="button" className="btn btn-primary btn-sm" onClick={() => onUpdateLeaveStatus(r.id, 'approved')}>Approve</button></div> },
   ];
 
@@ -132,12 +133,12 @@ const DisciplinaryManager: React.FC<DisciplinaryManagerProps> = ({ guards, profi
       </>}
 
       {view === 'leave' && <>
-        <FilterBar f={leave} placeholder="Search guard or reason" />
+        <FilterBar f={leave} placeholder="Search guard or reason" onExport={() => exportCsv('leave-requests', ['Guard', 'Kind', 'Level', 'First day', 'Last day', 'Reason', 'Status', 'Answered by the rules'], leave.filtered.map(r => [guardById.get(r.guard_id)?.full_name, LEAVE_KIND[r.category || 'other'], r.level === 'critical' ? 'Critical' : 'Not critical', r.start_date, r.end_date, r.reason, statusLabel(r.status), r.is_auto ? 'Yes' : 'No']))} />
         <DataTable f={leave} columns={leaveColumns} rowKey={r => r.id} noun="requests" emptyTitle="No leave requests" emptyHint="Requests from guards appear here for you to approve or reject." />
       </>}
 
       {view === 'policies' && <>
-        <FilterBar f={codes} placeholder="Search policy or code"><button type="button" className="btn btn-secondary" onClick={() => setPolicy({ isNew: true, points: 10 })}><Plus className="w-4 h-4" />Add policy</button></FilterBar>
+        <FilterBar f={codes} placeholder="Search policy or code" onExport={() => exportCsv('points-policy', ['Policy', 'Code', 'Points lost', 'Made by', 'Description'], codes.filtered.map(c => [c.label, c.code, c.points, c.company_id ? 'Your company' : 'AMINI standard', c.description]))}><button type="button" className="btn btn-secondary" onClick={() => setPolicy({ isNew: true, points: 10 })}><Plus className="w-4 h-4" />Add policy</button></FilterBar>
         <DataTable f={codes} columns={codeColumns} rowKey={c => c.code} noun="policies" emptyTitle="No policies yet" />
       </>}
 

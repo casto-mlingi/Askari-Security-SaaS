@@ -16,7 +16,7 @@ interface SiteManagerProps {
   onNewCode: (id: string) => Promise<boolean>;
   onMoveGuard: (guardId: string, siteId: string | null) => Promise<boolean>;
 }
-type Draft = { id: string | null; name: string; lat: string; lng: string; radius: string; company_id: string; supervisor_id: string };
+type Draft = { id: string | null; name: string; lat: string; lng: string; radius: string; company_id: string; supervisor_id: string; post_orders: string };
 
 const SiteManager: React.FC<SiteManagerProps> = ({ sites, profiles, guards, companies, userRole, onSave, onDelete, onNewCode, onMoveGuard }) => {
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
@@ -56,7 +56,7 @@ const SiteManager: React.FC<SiteManagerProps> = ({ sites, profiles, guards, comp
     { key: 'added', header: 'Added', sort: 'added', className: 'hidden xl:table-cell', cell: s => formatDate(s.created_at) },
     { key: 'actions', header: 'Actions', mobile: 'actions', align: 'right', cell: s => <div className="flex @min-[54rem]:justify-end gap-2"><button type="button" className="btn btn-secondary btn-sm" onClick={() => edit(s)}>Edit</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedSiteId(s.id)}>People</button></div> },
   ];
-  const edit = (s?: Site) => setDraft({ id: s?.id || null, name: s?.name || '', lat: s ? String(s.lat ?? '') : '', lng: s ? String(s.lng ?? '') : '', radius: String(s?.geofence_radius_meters || 100), company_id: s?.company_id || '', supervisor_id: s?.supervisor_id || '' });
+  const edit = (s?: Site) => setDraft({ id: s?.id || null, name: s?.name || '', lat: s ? String(s.lat ?? '') : '', lng: s ? String(s.lng ?? '') : '', radius: String(s?.geofence_radius_meters || 100), company_id: s?.company_id || '', supervisor_id: s?.supervisor_id || '', post_orders: s?.post_orders || '' });
   const here = () => navigator.geolocation?.getCurrentPosition(p => setDraft(d => d && { ...d, lat: p.coords.latitude.toFixed(6), lng: p.coords.longitude.toFixed(6) }), () => notify('error', 'Your location was not found. Allow location in your browser, or type it in.'), { enableHighAccuracy: true, timeout: 15000 });
   /** Accepts "-6.79, 39.20" pasted from Google Maps into either box. */
   const coordinate = (key: 'lat' | 'lng', v: string) => setDraft(d => { const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(v); return d && (m ? { ...d, lat: m[1], lng: m[2] } : { ...d, [key]: v }); });
@@ -64,7 +64,7 @@ const SiteManager: React.FC<SiteManagerProps> = ({ sites, profiles, guards, comp
     e.preventDefault();
     if (!draft || busy) return;
     setBusy(true);
-    const ok = await onSave(draft.id, { name: draft.name, lat: Number(draft.lat), lng: Number(draft.lng), geofence_radius_meters: Number(draft.radius), supervisor_id: draft.supervisor_id || (null as any), ...(draft.id ? {} : { company_id: draft.company_id || undefined }) });
+    const ok = await onSave(draft.id, { name: draft.name, lat: Number(draft.lat), lng: Number(draft.lng), geofence_radius_meters: Number(draft.radius), supervisor_id: draft.supervisor_id || (null as any), post_orders: draft.post_orders, ...(draft.id ? {} : { company_id: draft.company_id || undefined }) });
     setBusy(false);
     if (ok) setDraft(null);
   };
@@ -117,6 +117,7 @@ const SiteManager: React.FC<SiteManagerProps> = ({ sites, profiles, guards, comp
             <label className="block col-span-2"><span className="field-label">Check-in zone, metres from that point</span><input required type="number" min={20} max={5000} className="field" value={draft.radius} onChange={e => setDraft({ ...draft, radius: e.target.value })} /></label>
             {isSuperAdmin && !draft.id && <label className="block col-span-2"><span className="field-label">Company</span><select required className="field" value={draft.company_id} onChange={e => setDraft({ ...draft, company_id: e.target.value, supervisor_id: '' })}><option value="">Choose a company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
             <label className="block col-span-2"><span className="field-label">Supervisor</span><select className="field" value={draft.supervisor_id} onChange={e => setDraft({ ...draft, supervisor_id: e.target.value })}><option value="">Choose later</option>{(isSuperAdmin && !draft.company_id ? [] : supervisorsFor(draft.company_id || undefined)).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>
+            <label className="block col-span-2"><span className="field-label">Instructions for guards at this site</span><textarea rows={5} maxLength={4000} className="field" placeholder={'Check every car at the gate.\nLock the back door at 20:00.\nCall the owner before letting contractors in.'} value={draft.post_orders} onChange={e => setDraft({ ...draft, post_orders: e.target.value })} /></label>
           </form>
         </Modal>
       )}

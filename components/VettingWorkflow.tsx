@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import ForensicDisclosure from './ForensicDisclosure';
 
-import VettingList from './VettingList';
+import VettingList, { hasDoc } from './VettingList';
 import { ConfirmModal, EmptyState, formatDate, PageHeader, ReasonModal, Tabs } from './ui';
 
 interface VettingWorkflowProps {
@@ -97,7 +97,7 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
   // Filter lists
   const poolApplicants = useMemo(() => {
     const s = (g: any) => String(g?.status || '').toLowerCase();
-    return guards.filter(g => s(g) === 'marketplace' && (!g?.company_id || g?.company_id === ''));
+    return guards.filter(g => s(g) === 'marketplace');
   }, [guards, isPrivileged]);
   const submittedApplicants = useMemo(() => {
     return guards.filter(g => String((g as any)?.status || '').toLowerCase() === 'pending_approval');
@@ -171,14 +171,14 @@ const VettingWorkflow: React.FC<VettingWorkflowProps> = ({
     const ref = `ASKARI/${new Date().getFullYear()}/${String(g.id).slice(-4).toUpperCase()}`;
     const today = new Date().toLocaleDateString();
     const docs = [
-      { label: 'NIDA', ok: !!g.nida_front_url },
-      { label: 'Police Clearance', ok: !!g.police_clearance_url },
-      { label: 'Application Letter', ok: !!g.application_letter_url },
-      { label: 'Birth Certificate', ok: !!g.birth_cert_url },
-      { label: 'Residence Letter', ok: !!g.residence_letter_url },
-      { label: 'Passport Photo', ok: !!g.passport_photo_url },
-      { label: 'CV', ok: !!g.cv_url },
-      { label: 'Previous Employer Letter', ok: !!g.previous_employer_letter_url },
+      { label: 'NIDA', ok: hasDoc(g, 'nida_front_url') },
+      { label: 'Police Clearance', ok: hasDoc(g, 'police_clearance_url') },
+      { label: 'Application Letter', ok: hasDoc(g, 'application_letter_url') },
+      { label: 'Birth Certificate', ok: hasDoc(g, 'birth_cert_url') },
+      { label: 'Residence Letter', ok: hasDoc(g, 'residence_letter_url') },
+      { label: 'Passport Photo', ok: hasDoc(g, 'passport_photo_url') },
+      { label: 'CV', ok: hasDoc(g, 'cv_url') },
+      { label: 'Previous Employer Letter', ok: hasDoc(g, 'previous_employer_letter_url') },
     ];
     const siteLoc = s ? `${s.lat}, ${s.lng}` : 'Not provided';
     const esc = (v?: string | null) => String(v || '—').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);

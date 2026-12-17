@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { fail, isUuid, one, q, route, text, tx, uuidOrNull } from "./db.js";
+import { roomForGuard } from './company.js';
 import { allow, companyFor, emailTaken, forgetAccount, isPrivileged, isSelfOnly, record, requireAuth, setPassword, hashPin } from './auth.js';
+import { READINESS } from './schema.js';
 
 export const guards = Router();
 guards.use(requireAuth);
@@ -81,7 +83,8 @@ guards.get('/guards', route(async req => {
 /** Everything the tables and filters need, without empty fields or full histories. About a third of the size. */
 async function slimList(rows, user) {
   if (!rows.length) return [];
-  const extra = new Map((await q(`SELECT g.id, (SELECT COUNT(*)::int FROM guarantors x WHERE x.guard_id = g.id) AS refs, (SELECT json_agg(json_build_object('level', e.level) ORDER BY e.created_at) FROM education_records e WHERE e.guard_id = g.id) AS edu FROM guards g WHERE g.id = ANY($1)`, [rows.map(g => g.id)])).map(r => [r.id, r]));
+  const extra = new Map((await q(`SELECT g.id, (SELECT COUNT(*)::int FROM guarantors x WHERE x.guard_id = g.id) AS refs, (SELECT json_agg(json_build_object('level', e.level) ORDER BY e.created_at) FROM education_records e WHERE e.guard_id = g.id) AS edu FROM guards g WHERE g.id = ANY($1)`, [rows.map(g => g.id)])
+    .catch(e => { console.error('[error] guard list extras:', e.message); return []; })).map(r => [r.id, r])); // the list still opens without them
   return rows.map(g => {
     const { out } = present(g, user), x = extra.get(g.id);
     const keep = Object.fromEntries(Object.entries(out).filter(([k, v]) => v !== null && v !== '' && !(k.endsWith('_url') && k !== 'passport_photo_url')));
@@ -123,11 +126,7 @@ guards.get('/guards/:id/guarantors', route(async req => (await withDetails([(awa
 guards.get('/guards/:id/education_records', route(async req => (await withDetails([(await load(req)).g], req.user))[0].education_history));
 
 async function refreshReadiness(t, id) {
-  await t.q(`UPDATE guards g SET readiness_score = GREATEST(1,
-      (CASE WHEN g.full_name <> '' AND g.nida_number IS NOT NULL AND g.phone IS NOT NULL AND g.dob IS NOT NULL THEN 25 ELSE 0 END)
-    + (CASE WHEN EXISTS (SELECT 1 FROM education_records e WHERE e.guard_id = g.id) THEN 25 ELSE 0 END)
-    + (CASE WHEN (SELECT COUNT(*) FROM guarantors x WHERE x.guard_id = g.id) >= 2 THEN 25 ELSE 0 END)
-    + (CASE WHEN COALESCE(g.application_letter_url, g.nida_front_url, g.birth_cert_url, g.residence_letter_url, g.medical_report_url, g.police_clearance_url, g.cv_url, g.passport_photo_url) IS NOT NULL THEN 25 ELSE 0 END)) WHERE g.id = $1`, [id]);
+  await t.q(`UPDATE guards g SET readiness_score = ${READINESS} WHERE g.id = $1`, [id]);
 }
 
 const LEVELS = new Set(['primary', 'secondary', 'advanced', 'nta4_5', 'military', 'college', 'university']);
@@ -286,13 +285,14 @@ guards.patch('/guards/:id', route(async req => {
   } else if (u.role === 'procurement') {
     if (status !== 'active') fail(403, 'Your role cannot edit guards.', 'forbidden');
     fields = { status };
-  } else if (u.role === 'control_room' && same) {
+  } else if (['control_room', 'operations_manager'].includes(u.role) && same) {
     fields = pick(b, ['current_site_id', 'current_shift', 'phone']);
     if (!Object.keys(fields).length) fail(403, 'Your role can only change a guard\'s site, shift or phone.', 'forbidden');
   } else if (u.role === 'supervisor') {
     fields = pick(b, ['current_shift']);
     if (!Object.keys(fields).length) fail(403, 'Your role cannot edit guards.', 'forbidden');
-  } else {
+  } else if (!isSelfOnly(u)) fail(403, 'Your role cannot edit guards.', 'forbidden');
+  else {
     const editable = g.status === 'draft' || g.status === 'improvement_required' || g.dossier_data?.allow_edit;
     fields = pick(b, editable ? PERSONAL : ['phone', 'physical_address', 'emergency_contact', 'emergency_contact_name', 'emergency_contact_phone', 'passport_photo_url']);
     if (editable && ['submitted_application', 'pending_approval'].includes(status)) fields.status = 'pending_approval';
@@ -312,6 +312,7 @@ guards.patch('/guards/:id', route(async req => {
   }
   const guard = await tx(async t => {
     if (fields.nida_number) await checkDuplicate(t, fields.nida_number, g.id);
+    if (fields.status === 'active' && g.status !== 'active') await roomForGuard(t, company);
     const row = await update(t, g.id, fields, isSelfOnly(u) ? {} : safeDossier(b.dossier_data), where);
     if (!row) fail(409, 'Another company has just taken this guard.', 'conflict');
     if (['education_records', 'education_history', 'guarantors', 'work_history', 'next_of_kin_name', 'kin_name'].some(k => k in b) && (same || isPrivileged(u) || isSelfOnly(u))) await saveLists(t, g.id, b);
@@ -396,7 +397,7 @@ guards.post('/guards/:id/reset-password', allow('super_admin', 'system_hr', ...H
   return { ok: true };
 }));
 
-guards.post('/guards/:id/ussd-pin', allow('super_admin', 'system_hr', 'control_room', ...HR), route(async req => {
+guards.post('/guards/:id/ussd-pin', allow('super_admin', 'system_hr', 'control_room', 'operations_manager', ...HR), route(async req => {
   const { g, same } = await load(req);
   if (!same && !isPrivileged(req.user)) fail(403, 'This guard does not work for your company.', 'forbidden');
   // An empty PIN clears it, and the guard chooses a new one the next time they dial.

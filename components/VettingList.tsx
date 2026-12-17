@@ -19,12 +19,12 @@ interface VettingListProps {
   emptyHint?: string;
 }
 
-const DOCS: Array<[string, (g: any) => unknown]> = [
-  ['NIDA', g => g.nida_front_url], ['Police clearance', g => g.police_clearance_url], ['Application letter', g => g.application_letter_url],
-  ['Birth certificate', g => g.birth_cert_url], ['Residence letter', g => g.residence_letter_url], ['Medical report', g => g.medical_report_url || g.dossier_data?.medical_report_url],
-  ['Passport photo', g => g.passport_photo_url], ['CV', g => g.cv_url], ['Employer letter', g => g.previous_employer_letter_url],
+const DOCS: Array<[string, string]> = [
+  ['NIDA', 'nida_front_url'], ['Police clearance', 'police_clearance_url'], ['Application letter', 'application_letter_url'], ['Birth certificate', 'birth_cert_url'],
+  ['Residence letter', 'residence_letter_url'], ['Medical report', 'medical_report_url'], ['Passport photo', 'passport_photo_url'], ['CV', 'cv_url'], ['Employer letter', 'previous_employer_letter_url'],
 ];
-const missingDocs = (g: Guard) => DOCS.filter(([, get]) => !get(g)).map(([name]) => name);
+export const hasDoc = (g: any, key: string) => !!(g[key] || g.documents_present?.includes(key));
+const missingDocs = (g: Guard) => DOCS.filter(([, key]) => !hasDoc(g, key)).map(([name]) => name);
 const education = (g: Guard) => g.education_history?.[0]?.level || g.education_level || '';
 const tactical = (g: Guard) => (g.education_history || []).some(e => /military|police|jkt/i.test(e.level || '') || e.weapon_proficiency === 'pass');
 const ageBand = (g: Guard) => { const a = ageFrom(g.dob); return a == null ? null : a < 25 ? '1' : a < 35 ? '2' : a < 45 ? '3' : '4'; };

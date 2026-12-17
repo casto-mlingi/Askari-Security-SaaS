@@ -3,6 +3,7 @@ import { day, fail, isUuid, one, q, route, text, tx, uuidOrNull } from './db.js'
 import { allow, companyFor, isPrivileged, isSelfOnly, record, requireAuth } from './auth.js';
 import { sendAlertEmail } from './mail.js';
 import { sms } from './sms.js';
+import { approveLeave, categoryOf, judgeLeave, tellLeave } from './rules.js';
 
 export const field = Router();
 field.use(requireAuth);
@@ -21,7 +22,7 @@ export async function guardFor(req, id) {
 }
 
 // ---- Roster ----
-const SCHEDULERS = ['super_admin', 'system_hr', 'company_admin', 'hr_officer', 'control_room', 'supervisor'];
+const SCHEDULERS = ['super_admin', 'system_hr', 'company_admin', 'operations_manager', 'hr_officer', 'control_room', 'supervisor'];
 const SHIFTS = ['day', 'night', 'swing'], SHIFT_STATUS = ['scheduled', 'present', 'absent', 'on_leave'];
 field.get('/rosters', route(async req => {
   const u = req.user, where = [], v = [];
@@ -39,6 +40,7 @@ field.post('/rosters', allow(...SCHEDULERS), route(async req => {
   const shift = SHIFTS.includes(b.shift_type) ? b.shift_type : fail(400, 'Choose day, night or swing.');
   const status = SHIFT_STATUS.includes(b.status) ? b.status : 'scheduled';
   const g = await guardFor(req, b.guard_id);
+  if (req.user.role === 'supervisor' && status === 'present') fail(403, 'Check the guard in from the Operations page while you are at the site.', 'use_check_in');
   if (!g.company_id || g.status !== 'active') fail(400, `${g.full_name} is not an active guard.`);
   const site_id = uuidOrNull(b.site_id) || g.current_site_id;
   return tx(async t => {
@@ -56,6 +58,34 @@ field.delete('/rosters/:id', allow(...SCHEDULERS), route(async req => {
   await guardFor(req, r.guard_id);
   await q('DELETE FROM rosters WHERE id = $1', [r.id]);
   return { ok: true };
+}));
+/** Many cells of the roster at once. Each is checked on its own, so one clash never loses the rest. */
+field.post('/rosters/bulk', allow(...SCHEDULERS), route(async req => {
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).slice(0, 1500), saved = [], removed = [], problems = [], people = new Map();
+  if (!items.length) fail(400, 'Nothing to save.');
+  for (const it of items) {
+    const date = day(it?.shift_date);
+    if (!date || (it.shift_type && !SHIFTS.includes(it.shift_type))) continue;
+    let g = people.get(it.guard_id);
+    if (!g) { try { g = await guardFor(req, it.guard_id); } catch (e) { g = { bad: e.message, full_name: 'Guard' }; } people.set(it.guard_id, g); }
+    const no = why => problems.push({ guard_id: it.guard_id, name: g.full_name, date, why });
+    if (g.bad) { no(g.bad); continue; }
+    if (g.status !== 'active') { no('Not an active guard'); continue; }
+    const row = await tx(async t => {
+      await t.q('SELECT pg_advisory_xact_lock(hashtext($1))', [`${g.id}${date}`]);
+      const had = await t.one('SELECT * FROM rosters WHERE guard_id = $1 AND shift_date = $2 ORDER BY created_at LIMIT 1', [g.id, date]);
+      if (!it.shift_type) { if (!had) return null; if (had.status !== 'scheduled') return { why: had.status === 'on_leave' ? 'On leave' : 'Attendance is already recorded' }; await t.q('DELETE FROM rosters WHERE id = $1', [had.id]); return { gone: had.id }; }
+      if (await t.one("SELECT 1 AS x FROM leave_requests WHERE guard_id = $1 AND status = 'approved' AND $2::date BETWEEN start_date AND end_date", [g.id, date])) return { why: 'On approved leave' };
+      const site = (isUuid(it.site_id) && (await t.one('SELECT id FROM sites WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR supervisor_id = $3)', [it.site_id, g.company_id, req.user.role === 'supervisor' ? req.user.id : null]))?.id) || had?.site_id || g.current_site_id;
+      if (!site) return { why: 'Has no site' };
+      if (had && had.status !== 'scheduled') return { why: 'Attendance is already recorded' };
+      return had ? t.one('UPDATE rosters SET shift_type = $2, site_id = $3, updated_at = now() WHERE id = $1 RETURNING *', [had.id, it.shift_type, site])
+        : t.one("INSERT INTO rosters (company_id, site_id, guard_id, shift_date, shift_type, status) VALUES ($1,$2,$3,$4,$5,'scheduled') RETURNING *", [g.company_id, site, g.id, date, it.shift_type]);
+    });
+    if (row?.why) no(row.why); else if (row?.gone) removed.push(row.gone); else if (row) saved.push(row);
+  }
+  if (saved.length + removed.length > 1) record(req, 'Changed the roster', { entity: 'roster', detail: `${saved.length} shifts set, ${removed.length} removed` });
+  return { saved, removed, problems };
 }));
 /** Repeats a run of days straight after itself. Days that already have a shift, or approved leave, are left alone. */
 field.post('/rosters/copy', allow(...SCHEDULERS), route(async req => {
@@ -88,54 +118,88 @@ export async function dutySite(guardId) {
     LEFT JOIN LATERAL (SELECT * FROM rosters r WHERE r.guard_id = g.id AND r.status <> 'on_leave' AND (r.shift_date = $2::date OR ($3::int < 9 AND r.shift_type = 'night' AND r.shift_date = $2::date - 1)) ORDER BY ($3::int < 9 AND r.shift_type = 'night' AND r.shift_date = $2::date - 1) DESC LIMIT 1) r ON true
     JOIN sites s ON s.id = COALESCE(r.site_id, g.current_site_id) WHERE g.id = $1`, [guardId, today(), hour]);
 }
-export async function checkIn({ guard, by, lat, lng, accuracy, method }) {
+/** How far a phone is from a site, and whether that counts as being there. */
+const standing = (s, b) => {
+  const lat = Number(b?.lat), lng = Number(b?.lng);
+  if (b?.lat == null || b?.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) fail(400, 'Turn on location on your phone, then try again.', 'no_location');
+  if (s.lat == null || s.lng == null) fail(400, `${s.name} has no location set. Tell the control room.`);
+  const away = metres(lat, lng, s.lat, s.lng);
+  // Phones are often off by tens of metres indoors, so allow for the accuracy the phone reports, up to 50 m.
+  return { lat, lng, away: Math.round(away), inside: away <= (s.geofence_radius_meters || 200) + Math.min(50, Math.max(0, Number(b.accuracy) || 0)) };
+};
+const far = m => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`);
+/** Stops a supervisor who is not at the site. */
+export async function atSite(req, siteId) {
+  const s = await one('SELECT * FROM sites WHERE id = $1', [siteId]);
+  if (!s) fail(404, 'Site not found.', 'not_found');
+  const p = standing(s, req.body);
+  if (!p.inside) { record(req, 'Tried to record attendance away from the site', { entity: 'site', id: s.id, detail: `${far(p.away)} from ${s.name}`, company_id: s.company_id }); fail(403, `You are ${far(p.away)} from ${s.name}. You can record this only when you are at the site.`, 'outside_zone'); }
+  return p;
+}
+export async function checkIn({ guard, by, byName, lat, lng, accuracy, method }) {
   const s = await dutySite(guard.id);
   if (guard.status !== 'active' || !s) fail(400, 'This guard is not assigned to a site.', 'no_site');
   let away = 0, status = 'present';
+  const here = ['gps', 'supervisor'].includes(method);
   if (method === 'gps') {
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) fail(400, 'Turn on location on your phone, then try again.');
-    if (s.lat == null || s.lng == null) fail(400, 'This site has no location set. Tell the control room.');
-    away = metres(lat, lng, s.lat, s.lng);
-    // Phones are often off by tens of metres indoors, so allow for the accuracy the phone reports, up to 50 m.
-    if (away > (s.geofence_radius_meters || 200) + Math.min(50, Math.max(0, Number(accuracy) || 0))) status = 'rejected';
+    const p = standing(s, { lat, lng, accuracy });
+    away = p.away;
+    if (!p.inside) status = 'rejected';
   }
   return tx(async t => {
     await t.q('SELECT pg_advisory_xact_lock(hashtext($1))', [`in${guard.id}`]);
     if (status === 'present' && await t.one("SELECT 1 AS x FROM attendance_logs WHERE guard_id = $1 AND status = 'present' AND checked_out_at IS NULL AND checked_in_at > now() - interval '16 hours'", [guard.id])) fail(409, 'Already checked in.', 'already_checked_in');
-    const a = await t.one('INSERT INTO attendance_logs (guard_id, site_id, supervisor_id, lat, lng, distance_meters, status, method) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [guard.id, s.id, by || s.supervisor_id, method === 'gps' ? lat : s.lat ?? 0, method === 'gps' ? lng : s.lng ?? 0, Math.round(away), status, method]);
+    const a = await t.one('INSERT INTO attendance_logs (guard_id, site_id, supervisor_id, lat, lng, distance_meters, status, method, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [guard.id, s.id, by || s.supervisor_id, here ? lat : s.lat ?? 0, here ? lng : s.lng ?? 0, Math.round(away), status, method, byName || null]);
     if (status === 'present' && s.roster_id) await t.q("UPDATE rosters SET status = 'present', updated_at = now() WHERE id = $1", [s.roster_id]);
     return { ...a, guard_name: guard.full_name, site_name: s.name };
   });
 }
-export const checkOut = async guardId => (await one(`UPDATE attendance_logs SET checked_out_at = now() WHERE id = (SELECT id FROM attendance_logs WHERE guard_id = $1 AND status = 'present' AND checked_out_at IS NULL AND checked_in_at > now() - interval '24 hours' ORDER BY checked_in_at DESC LIMIT 1) RETURNING *`, [guardId])) || fail(409, 'There is no open check-in to close.', 'not_checked_in');
+export const checkOut = async (guardId, how = 'app', by = null) => (await one(`UPDATE attendance_logs SET checked_out_at = now(), out_method = $2, out_by = $3 WHERE id = (SELECT id FROM attendance_logs WHERE guard_id = $1 AND status = 'present' AND checked_out_at IS NULL AND checked_in_at > now() - interval '24 hours' ORDER BY checked_in_at DESC LIMIT 1) RETURNING *`, [guardId, how, by])) || fail(409, 'There is no open check-in to close.', 'not_checked_in');
 
-const ON_SITE = ['guard', 'supervisor', 'control_room', 'company_admin', 'hr_officer'];
+const ON_SITE = ['guard', 'supervisor', 'control_room', 'operations_manager', 'company_admin', 'hr_officer'];
 field.post('/ops/attendance', allow(...ON_SITE), route(async (req, res) => {
   const b = req.body || {}, self = req.user.role === 'guard';
   const guard = await guardFor(req, self ? req.user.id : b.guard_id);
-  const log = await checkIn({ guard, by: self ? null : req.user.id, lat: b.lat, lng: b.lng, accuracy: b.accuracy, method: self ? 'gps' : 'manual' });
+  // A supervisor signs for the guard, so the supervisor's own phone must be at the site.
+  const watch = req.user.role === 'supervisor', p = watch ? await atSite(req, (await dutySite(guard.id))?.id) : null;
+  const log = await checkIn({ guard, by: self ? null : req.user.id, byName: self ? null : req.user.full_name, lat: p?.lat ?? b.lat, lng: p?.lng ?? b.lng, accuracy: b.accuracy, method: self ? 'gps' : watch ? 'supervisor' : 'manual' });
   if (log.status === 'rejected') raise({ company_id: guard.company_id, site_id: log.site_id, guard_id: guard.id, from_name: guard.full_name, kind: 'outside_zone', detail: `Tried to check in ${log.distance_meters} m from ${log.site_name}` });
   res.status(201);
   return log;
 }));
-field.post('/ops/attendance/checkout', allow(...ON_SITE), route(async req => checkOut((await guardFor(req, req.user.role === 'guard' ? req.user.id : req.body?.guard_id)).id)));
+field.post('/ops/attendance/checkout', allow(...ON_SITE), route(async req => {
+  const self = req.user.role === 'guard', g = await guardFor(req, self ? req.user.id : req.body?.guard_id), watch = req.user.role === 'supervisor';
+  if (watch) await atSite(req, (await one("SELECT site_id FROM attendance_logs WHERE guard_id = $1 AND status = 'present' AND checked_out_at IS NULL ORDER BY checked_in_at DESC LIMIT 1", [g.id]))?.site_id || fail(409, 'There is no open check-in to close.', 'not_checked_in'));
+  return checkOut(g.id, self ? 'app' : watch ? 'supervisor' : 'manual', self ? null : req.user.full_name);
+}));
 
 // ---- Leave ----
 field.get('/ops/leave-requests', route(async req => {
   const u = req.user;
   return q(`SELECT l.*, g.full_name AS guard_name FROM leave_requests l JOIN guards g ON g.id = l.guard_id WHERE ${isSelfOnly(u) ? 'l.guard_id = $1' : isPrivileged(u) ? '$1::uuid IS NULL' : 'g.company_id = $1'} ORDER BY l.created_at DESC LIMIT 5000`, [isSelfOnly(u) ? u.id : isPrivileged(u) ? null : companyFor(req)]);
 }));
-export async function askLeave({ guardId, start, end, reason, type }) {
+export async function askLeave({ guardId, start, end, reason, type, category, evidence_url }) {
   if (!day(start) || !day(end) || !reason) fail(400, 'Choose the dates and give a reason.');
   if (end < start) fail(400, 'The last day must be after the first day.');
   if (start < today()) fail(400, 'Leave cannot start in the past.', 'past');
   if (await one("SELECT 1 AS x FROM leave_requests WHERE guard_id = $1 AND status <> 'rejected' AND start_date <= $3 AND end_date >= $2", [guardId, start, end])) fail(409, 'Leave is already recorded for some of these days.', 'conflict');
-  return one("INSERT INTO leave_requests (guard_id, type, start_date, end_date, reason, status) VALUES ($1,$2,$3,$4,$5,'pending') RETURNING *", [guardId, type === 'long' ? 'long' : 'short', start, end, reason]);
+  const kind = categoryOf(category, reason), g = await one('SELECT id, full_name, phone, company_id, current_site_id FROM guards WHERE id = $1', [guardId]);
+  const out = await tx(async t => {
+    const v = await judgeLeave(t, g, { start, end, category: kind });
+    const l = await t.one("INSERT INTO leave_requests (guard_id, type, start_date, end_date, reason, status, category, level, checks, is_auto, evidence_url) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8::jsonb,$9,$10) RETURNING *", [guardId, type === 'long' ? 'long' : 'short', start, end, reason, kind, v.level, JSON.stringify(v.checks), v.auto, text(evidence_url)]);
+    return v.auto ? approveLeave(t, l.id, null) : l;
+  });
+  if (out.status === 'approved') {
+    tellLeave(g.phone, out, true);
+    const n = out.to_cover.length;
+    await raise({ company_id: g.company_id, site_id: g.current_site_id, guard_id: g.id, from_name: g.full_name, phone: g.phone, kind: 'leave_auto', detail: `${out.level === 'critical' ? 'Critical leave' : 'Leave'} ${start} to ${end} passed every rule and was approved. ${n ? `${n} ${n === 1 ? 'shift needs' : 'shifts need'} cover.` : 'No shifts need cover.'}` });
+  } else if (out.level === 'critical') await raise({ company_id: g.company_id, site_id: g.current_site_id, guard_id: g.id, from_name: g.full_name, phone: g.phone, kind: 'leave_critical', detail: `Critical leave ${start} to ${end} needs an answer: ${reason}` });
+  return out;
 }
-const LEAVE_DESK = ['super_admin', 'company_admin', 'hr_officer', 'control_room'];
+const LEAVE_DESK = ['super_admin', 'company_admin', 'operations_manager', 'hr_officer', 'control_room'];
 field.post('/ops/leave-requests', allow('guard', ...LEAVE_DESK), route(async (req, res) => {
   const b = req.body || {}, g = await guardFor(req, req.user.role === 'guard' ? req.user.id : b.guard_id);
-  const row = await askLeave({ guardId: g.id, start: b.start_date, end: b.end_date, reason: text(b.reason, 1000), type: b.type });
+  const row = await askLeave({ guardId: g.id, start: b.start_date, end: b.end_date, reason: text(b.reason, 1000), type: b.type, category: b.category, evidence_url: b.evidence_url });
   if (req.user.role !== 'guard') record(req, 'Entered leave for guard', { entity: 'guard', id: g.id, detail: `${g.full_name}, ${row.start_date} to ${row.end_date}`, company_id: g.company_id });
   res.status(201);
   return { ...row, guard_name: g.full_name };
@@ -144,21 +208,16 @@ field.patch('/ops/leave-requests/:id', allow(...LEAVE_DESK), route(async req => 
   const status = ['approved', 'rejected'].includes(req.body?.status) ? req.body.status : fail(400, 'Choose approve or reject.');
   const cur = isUuid(req.params.id) ? await one('SELECT l.*, g.company_id, g.full_name, g.phone FROM leave_requests l JOIN guards g ON g.id = l.guard_id WHERE l.id = $1', [req.params.id]) : null;
   if (!cur || (!isPrivileged(req.user) && cur.company_id !== req.user.company_id)) fail(404, 'Request not found.', 'not_found');
-  const row = await tx(async t => {
-    const r = await t.one("UPDATE leave_requests SET status = $1, decided_by = $2, decided_at = now(), updated_at = now() WHERE id = $3 AND status = 'pending' RETURNING *", [status, req.user.id, cur.id]);
-    if (!r) fail(409, 'This request was already answered.', 'conflict');
-    // These are the shifts that now need someone else.
-    const to_cover = status === 'approved' ? await t.q("UPDATE rosters SET status = 'on_leave', updated_at = now() WHERE guard_id = $1 AND shift_date BETWEEN $2 AND $3 RETURNING id, site_id, shift_date, shift_type", [r.guard_id, r.start_date, r.end_date]) : [];
-    return { ...r, to_cover };
-  });
+  const row = status === 'approved' ? await tx(t => approveLeave(t, cur.id, req.user.id))
+    : await one("UPDATE leave_requests SET status = 'rejected', decided_by = $2, decided_at = now(), updated_at = now() WHERE id = $1 AND status = 'pending' RETURNING *", [cur.id, req.user.id]) || fail(409, 'This request was already answered.', 'conflict');
   record(req, `${status === 'approved' ? 'Approved' : 'Rejected'} leave`, { entity: 'guard', id: cur.guard_id, detail: `${cur.full_name}, ${cur.start_date} to ${cur.end_date}`, company_id: cur.company_id });
-  sms(cur.phone, status === 'approved' ? `AMINI: Likizo yako ${cur.start_date} hadi ${cur.end_date} IMEKUBALIWA.` : `AMINI: Ombi lako la likizo ${cur.start_date} hadi ${cur.end_date} halikukubaliwa. Wasiliana na control room.`);
+  tellLeave(cur.phone, cur, status === 'approved');
   return row;
 }));
 
 // ---- Incidents and scores ----
 const severityOf = p => (p >= 20 ? 'critical' : p >= 15 ? 'high' : p >= 10 ? 'medium' : 'low');
-const RECORDERS = ['super_admin', 'system_hr', 'company_admin', 'hr_officer', 'control_room', 'supervisor'];
+const RECORDERS = ['super_admin', 'system_hr', 'company_admin', 'operations_manager', 'hr_officer', 'control_room', 'supervisor'];
 field.get('/disciplinary/records', route(async req => {
   const u = req.user;
   const sel = `SELECT d.*, s.name AS site_name FROM disciplinary_records d LEFT JOIN sites s ON s.id = d.site_id WHERE d.penalty_points >= 0 AND`;
@@ -166,8 +225,8 @@ field.get('/disciplinary/records', route(async req => {
   const c = companyFor(req, req.query.company_id);
   return q(`${sel} ($1::uuid IS NULL OR d.company_id = $1) ORDER BY d.created_at DESC LIMIT 20000`, [c]);
 }));
-field.post('/disciplinary/records', allow(...RECORDERS), route(async (req, res) => {
-  const b = req.body || {};
+field.post('/disciplinary/records', allow(...RECORDERS), route(async (req, res) => { const out = await recordIncident(req, req.body || {}); res.status(201); return out; }));
+export async function recordIncident(req, b) {
   const g = await guardFor(req, b.guard_id);
   const report = text(b.description || b.formal_report, 5000) || fail(400, 'Describe what happened.');
   const code = text(b.incident_type || b.incident_code, 40) || fail(400, 'Choose an incident type.');
@@ -181,9 +240,8 @@ field.post('/disciplinary/records', allow(...RECORDERS), route(async (req, res) 
   ]);
   sendAlertEmail(g.full_name, report, after.performance_score); // after the reply, so a slow mail server never slows saving
   record(req, 'Recorded incident', { entity: 'guard', id: g.id, detail: `${g.full_name}: ${code}, ${points} points`, company_id: g.company_id });
-  res.status(201);
   return { ok: true, data: { ...row, site_name: g.site_name }, guard: { id: g.id, ...after } };
-}));
+}
 /** Puts something in front of the control room. */
 export const raise = a => one('INSERT INTO field_alerts (company_id, site_id, guard_id, from_name, phone, kind, detail, channel) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [a.company_id, a.site_id || null, a.guard_id || null, a.from_name, a.phone || null, a.kind, text(a.detail, 2000), a.channel || 'app']).catch(e => { console.error('[alert]', e.message); return null; });
 
@@ -210,7 +268,9 @@ field.get('/admin/alerts/high-incidents', allow('super_admin', 'system_hr'), rou
   LEFT JOIN LATERAL (SELECT formal_report, incident_code FROM disciplinary_records d WHERE d.guard_id = g.id AND penalty_points > 0 ORDER BY created_at DESC LIMIT 1) l ON true ORDER BY a.n DESC, a.last DESC`)));
 
 // ---- Points policy ----
-field.get('/disciplinary-codes', route(async req => (isPrivileged(req.user) ? q('SELECT * FROM disciplinary_codes ORDER BY label') : q('SELECT * FROM disciplinary_codes WHERE company_id IS NULL OR company_id = $1 ORDER BY label', [req.user.company_id]))));
+// Sorted here, not in the query: an older database that has no "label" column still shows its policies, by description.
+field.get('/disciplinary-codes', route(async req => (await q(`SELECT * FROM disciplinary_codes${isPrivileged(req.user) ? '' : ' WHERE company_id IS NULL OR company_id = $1'}`, isPrivileged(req.user) ? [] : [req.user.company_id]))
+  .map(c => ({ ...c, label: c.label || c.description || c.code })).sort((a, b) => a.label.localeCompare(b.label))));
 const POLICY = ['super_admin', 'system_hr', 'company_admin', 'hr_officer'];
 const pointsOf = v => { const n = Math.abs(Math.round(Number(v))); return Number.isFinite(n) && n <= 100 ? n : fail(400, 'Points must be from 0 to 100.'); };
 field.post('/disciplinary-codes', allow(...POLICY), route(async (req, res) => {

@@ -4,7 +4,7 @@ import { UserRole, Profile, Guard } from '../types';
 import AvatarImage from './AvatarImage';
 import { getNavItems, isGuardRecord, NavItem } from './navigation';
 import Logo from './Logo';
-import { cx, humanize } from './ui';
+import { cx, roleName } from './ui';
 
 interface SidebarProps {
   activeTab: string;
@@ -15,9 +15,10 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
   onClose?: () => void;
+  unread?: number;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, currentUser, collapsed, onToggleCollapsed, onClose }) => {
+const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, currentUser, collapsed, onToggleCollapsed, onClose, unread = 0 }) => {
   const items = getNavItems(userRole, currentUser);
   const groups = items.reduce<Array<{ name: string; items: NavItem[] }>>((all, item) => {
     const last = all[all.length - 1];
@@ -50,6 +51,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, cu
                   {active && <span className="absolute left-0 inset-y-0 w-1 bg-hivis" />}
                   <item.icon className="w-5 h-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span className={collapsed ? 'sr-only' : 'grow truncate'}>{item.label}</span>
+                  {item.tab === 'messages' && unread > 0 && <span className={cx('bg-hivis text-slate-900 text-sm font-semibold grid place-items-center', collapsed ? 'absolute top-1 right-2 min-w-5 h-5 rounded-full text-xs' : 'min-w-6 h-6 px-1.5 rounded')}>{unread}</span>}
                   {!collapsed && item.tab === 'notice-board' && notices > 0 && <span className="min-w-6 h-6 px-1.5 rounded bg-hivis text-slate-900 text-sm font-semibold grid place-items-center">{notices}</span>}
                 </button>
               );
@@ -62,7 +64,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, userRole, cu
         <AvatarImage filename={photo} alt={currentUser?.full_name} fallbackLetter={currentUser?.full_name?.[0] || 'U'} className="w-9 h-9 rounded-lg object-cover" />
         {!collapsed && <div className="min-w-0 grow">
           <p className="font-medium truncate leading-tight">{currentUser?.full_name || 'User'}</p>
-          <p className="text-sm text-white/90 truncate leading-tight">{humanize(userRole || (guard ? 'guard' : 'applicant'))}</p>
+          <p className="text-sm text-white/90 truncate leading-tight">{roleName(userRole || (guard ? 'guard' : 'applicant'))}</p>
         </div>}
         {onToggleCollapsed && <button type="button" onClick={onToggleCollapsed} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} className="w-9 h-9 grid place-items-center rounded-lg text-white hover:bg-white/10 shrink-0">
           {collapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}

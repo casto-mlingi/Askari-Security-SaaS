@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { fail, isUuid, one, q, route, text, tx, uuidOrNull } from './db.js';
+import { roomForGuard } from './company.js';
 import { allow, companyFor, forgetAccount, record, requireAuth } from './auth.js';
 
 export const inventory = Router();
@@ -89,7 +90,7 @@ inventory.post('/inventory/issue', STORE, route(async req => {
       out.logs.push(await log(t, { action: 'issue', company_id: g.company_id, guard_id: g.id, item_id: i.id, item_name: i.name, quantity: n, payment_status: 'n/a' }));
     }
     if (g.status === 'interviewing') {
-      if (g.current_site_id && g.assigned_supervisor_id) { await t.q("UPDATE guards SET status = 'active', hired_at = COALESCE(hired_at, now()), updated_at = now() WHERE id = $1", [g.id]); out.activated = true; }
+      if (g.current_site_id && g.assigned_supervisor_id) { await roomForGuard(t, g.company_id); await t.q("UPDATE guards SET status = 'active', hired_at = COALESCE(hired_at, now()), updated_at = now() WHERE id = $1", [g.id]); out.activated = true; }
       else out.activation_note = 'Equipment issued. HR still needs to choose a site and supervisor before this guard is active.';
     }
     out.name = g.full_name; out.company_id = g.company_id;
@@ -122,7 +123,7 @@ inventory.post('/inventory/return', STORE, route(async req => {
 
 inventory.patch('/inventory/logs/:id', STORE, route(async req => {
   const all = ['super_admin', 'system_hr'].includes(req.user.role);
-  const l = await one("UPDATE inventory_logs SET payment_status = 'paid', paid_at = now() WHERE id::text = $1 AND payment_status = 'unpaid' AND ($2::boolean OR company_id = $3) RETURNING *", [String(req.params.id), all, uuidOrNull(req.user.company_id)]);
+  const l = await one("UPDATE inventory_logs SET payment_status = 'paid', amount_paid = amount_owed, paid_at = now() WHERE id::text = $1 AND payment_status = 'unpaid' AND ($2::boolean OR company_id = $3) RETURNING *", [String(req.params.id), all, uuidOrNull(req.user.company_id)]);
   if (!l) fail(404, 'No unpaid charge found.', 'not_found');
   record(req, 'Marked a loss as paid', { entity: 'guard', id: l.guard_id, detail: `${l.item_name || 'Item'}, TZS ${Number(l.amount_owed || 0).toLocaleString('en-US')}`, company_id: l.company_id });
   return l;

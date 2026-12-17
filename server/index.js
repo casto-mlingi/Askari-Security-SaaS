@@ -17,6 +17,11 @@ import { inventory } from './inventory.js';
 import { ai } from './ai.js';
 import { control } from './control.js';
 import { ussd } from './ussd.js';
+import { finance } from './finance.js';
+import { sync, watchChanges } from './sync.js';
+import { rules } from './rules.js';
+import { buttons, patrol, startPatrolClock } from './patrol.js';
+import { portal } from './portal.js';
 import { sendMail } from './mail.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,7 +72,7 @@ app.post('/api/upload', requireAuth, upload, route(async req => {
   return { key: req.file.filename, url: `${PUBLIC_URL}/uploads/${req.file.filename}` };
 }));
 
-app.use('/api', ussd, auth, ai, guards, company, field, control, inventory);
+app.use('/api', watchChanges, ussd, buttons, auth, ai, patrol, guards, company, field, control, inventory, portal, finance, rules, sync);
 
 app.use((req, res) => res.status(404).json({ error: 'not_found', message: 'Not found.' }));
 app.use((err, req, res, _next) => {
@@ -81,12 +86,15 @@ app.use((err, req, res, _next) => {
     console.error(`[error] ${req.method} ${req.path}:`, err.stack || err.message);
     sendMail(`AMINI server error on ${req.method} ${req.path.replace(/[0-9a-f-]{36}/g, ':id')}`, String(err.message));
     message = 'Something went wrong on the server. Try again in a moment.';
+    // Class 42 is about the database's structure, never about a person, so the platform owner may see it.
+    if (req.user?.role === 'super_admin' && /^42/.test(String(err.code))) message += ` (Database: ${err.message})`;
   }
   if (!res.headersSent) res.status(status).json({ error: typeof code === 'string' && !/^\d/.test(code) ? code : 'error', message });
 });
 
 await ensureSchema();
 await loadSecret();
+startPatrolClock();
 if (!(process.env.MASTER_PASSWORD || process.env.AMINI_ADMIN_PASSWORD)) console.warn('[auth] MASTER_PASSWORD is not set, so admin@amini.co.tz cannot sign in. Staff accounts are not affected.');
 await releaseStaleInterviews();
 setInterval(releaseStaleInterviews, 10 * 60000).unref();
